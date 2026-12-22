@@ -1,0 +1,287 @@
+// !$*UTF8*$!
+{
+	archiveVersion = 1;
+	classes = {
+	};
+	objectVersion = 56;
+	objects = {
+
+/* Begin PBXBuildFile section */
+		BC2900000000000000000001 /* ElementsCustomerApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = BC2900000000000000000011 /* ElementsCustomerApp.swift */; };
+		BC2900000000000000000002 /* LiveLinks.swift in Sources */ = {isa = PBXBuildFile; fileRef = BC2900000000000000000012 /* LiveLinks.swift */; };
+		BC2900000000000000000003 /* Catalog.swift in Sources */ = {isa = PBXBuildFile; fileRef = BC2900000000000000000013 /* Catalog.swift */; };
+		BC2900000000000000000004 /* EventBrowser.swift in Sources */ = {isa = PBXBuildFile; fileRef = BC2900000000000000000014 /* EventBrowser.swift */; };
+		BC2900000000000000000005 /* Tickets.swift in Sources */ = {isa = PBXBuildFile; fileRef = BC2900000000000000000015 /* Tickets.swift */; };
+		BC2900000000000000000006 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = BC2900000000000000000016 /* Assets.xcassets */; };
+		BC2900000000000000000008 /* PrivacyInfo.xcprivacy in Resources */ = {isa = PBXBuildFile; fileRef = BC2900000000000000000018 /* PrivacyInfo.xcprivacy */; };
+		BC2900000000000000000009 /* CustomerLanguage.js in Resources */ = {isa = PBXBuildFile; fileRef = BC2900000000000000000019 /* CustomerLanguage.js */; };
+		BC290000000000000000000A /* InfoPlist.strings in Resources */ = {isa = PBXBuildFile; fileRef = BC290000000000000000001A /* InfoPlist.strings */; };
+/* End PBXBuildFile section */
+
+/* Begin PBXFileReference section */
+		BC2900000000000000000011 /* ElementsCustomerApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ElementsCustomerApp.swift; sourceTree = "<group>"; };
+		BC2900000000000000000012 /* LiveLinks.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LiveLinks.swift; sourceTree = "<group>"; };
+		BC2900000000000000000013 /* Catalog.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Catalog.swift; sourceTree = "<group>"; };
+		BC2900000000000000000014 /* EventBrowser.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = EventBrowser.swift; sourceTree = "<group>"; };
+		BC2900000000000000000015 /* Tickets.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Tickets.swift; sourceTree = "<group>"; };
+		BC2900000000000000000016 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
+		BC2900000000000000000018 /* PrivacyInfo.xcprivacy */ = {isa = PBXFileReference; lastKnownFileType = text.xml; path = PrivacyInfo.xcprivacy; sourceTree = "<group>"; };
+		BC2900000000000000000017 /* ElementsCustomer.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = ElementsCustomer.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		BC2900000000000000000019 /* CustomerLanguage.js */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.javascript; path = CustomerLanguage.js; sourceTree = "<group>"; };
+		BC290000000000000000001B /* en */ = {isa = PBXFileReference; lastKnownFileType = text.plist.strings; name = en; path = en.lproj/InfoPlist.strings; sourceTree = "<group>"; };
+		BC290000000000000000001C /* ar */ = {isa = PBXFileReference; lastKnownFileType = text.plist.strings; name = ar; path = ar.lproj/InfoPlist.strings; sourceTree = "<group>"; };
+/* End PBXFileReference section */
+
+/* Begin PBXVariantGroup section */
+		BC290000000000000000001A /* InfoPlist.strings */ = {
+			isa = PBXVariantGroup;
+			children = (
+				BC290000000000000000001B /* en */,
+				BC290000000000000000001C /* ar */,
+			);
+			name = InfoPlist.strings;
+			sourceTree = "<group>";
+		};
+/* End PBXVariantGroup section */
+
+/* Begin PBXFrameworksBuildPhase section */
+		BC2900000000000000000021 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXFrameworksBuildPhase section */
+
+/* Begin PBXGroup section */
+		BC2900000000000000000031 = {
+			isa = PBXGroup;
+			children = (
+				BC2900000000000000000032 /* ElementsCustomer */,
+				BC2900000000000000000033 /* Products */,
+			);
+			sourceTree = "<group>";
+		};
+		BC2900000000000000000032 /* ElementsCustomer */ = {
+			isa = PBXGroup;
+			children = (
+				BC2900000000000000000011 /* ElementsCustomerApp.swift */,
+				BC2900000000000000000012 /* LiveLinks.swift */,
+				BC2900000000000000000013 /* Catalog.swift */,
+				BC2900000000000000000014 /* EventBrowser.swift */,
+				BC2900000000000000000015 /* Tickets.swift */,
+				BC2900000000000000000016 /* Assets.xcassets */,
+				BC2900000000000000000018 /* PrivacyInfo.xcprivacy */,
+				BC2900000000000000000019 /* CustomerLanguage.js */,
+				BC290000000000000000001A /* InfoPlist.strings */,
+			);
+			path = ElementsCustomer;
+			sourceTree = "<group>";
+		};
+		BC2900000000000000000033 /* Products */ = {
+			isa = PBXGroup;
+			children = (
+				BC2900000000000000000017 /* ElementsCustomer.app */,
+			);
+			name = Products;
+			sourceTree = "<group>";
+		};
+/* End PBXGroup section */
+
+/* Begin PBXNativeTarget section */
+		BC2900000000000000000041 /* ElementsCustomer */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = BC2900000000000000000081 /* Build configuration list for PBXNativeTarget "ElementsCustomer" */;
+			buildPhases = (
+				BC2900000000000000000061 /* Sources */,
+				BC2900000000000000000021 /* Frameworks */,
+				BC2900000000000000000051 /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = ElementsCustomer;
+			productName = ElementsCustomer;
+			productReference = BC2900000000000000000017 /* ElementsCustomer.app */;
+			productType = "com.apple.product-type.application";
+		};
+/* End PBXNativeTarget section */
+
+/* Begin PBXProject section */
+		BC2900000000000000000042 /* Project object */ = {
+			isa = PBXProject;
+			attributes = {
+				BuildIndependentTargetsInParallel = 1;
+				LastSwiftUpdateCheck = 1600;
+				LastUpgradeCheck = 1600;
+				TargetAttributes = {
+					BC2900000000000000000041 = {
+						CreatedOnToolsVersion = 16.0;
+						ProvisioningStyle = Automatic;
+					};
+				};
+			};
+			buildConfigurationList = BC2900000000000000000082 /* Build configuration list for PBXProject "ElementsCustomer" */;
+			compatibilityVersion = "Xcode 14.0";
+			developmentRegion = en;
+			hasScannedForEncodings = 0;
+			knownRegions = (
+				en,
+				ar,
+				Base,
+			);
+			mainGroup = BC2900000000000000000031;
+			productRefGroup = BC2900000000000000000033 /* Products */;
+			projectDirPath = "";
+			projectRoot = "";
+			targets = (
+				BC2900000000000000000041 /* ElementsCustomer */,
+			);
+		};
+/* End PBXProject section */
+
+/* Begin PBXResourcesBuildPhase section */
+		BC2900000000000000000051 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				BC2900000000000000000006 /* Assets.xcassets in Resources */,
+				BC2900000000000000000008 /* PrivacyInfo.xcprivacy in Resources */,
+				BC2900000000000000000009 /* CustomerLanguage.js in Resources */,
+				BC290000000000000000000A /* InfoPlist.strings in Resources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXResourcesBuildPhase section */
+
+/* Begin PBXSourcesBuildPhase section */
+		BC2900000000000000000061 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				BC2900000000000000000001 /* ElementsCustomerApp.swift in Sources */,
+				BC2900000000000000000002 /* LiveLinks.swift in Sources */,
+				BC2900000000000000000003 /* Catalog.swift in Sources */,
+				BC2900000000000000000004 /* EventBrowser.swift in Sources */,
+				BC2900000000000000000005 /* Tickets.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXSourcesBuildPhase section */
+
+/* Begin XCBuildConfiguration section */
+		BC2900000000000000000071 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 3;
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_KEY_CFBundleDisplayName = "Elements";
+				INFOPLIST_KEY_ITSAppUsesNonExemptEncryption = NO;
+				INFOPLIST_KEY_NSCameraUsageDescription = "Take a photo to use as your Elements profile picture.";
+				INFOPLIST_KEY_NSPhotoLibraryUsageDescription = "Choose a photo to use as your Elements profile picture.";
+				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
+				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
+				INFOPLIST_KEY_UISupportedInterfaceOrientations = "UIInterfaceOrientationPortrait UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight";
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+				);
+				MARKETING_VERSION = 1.0.0;
+				PRODUCT_BUNDLE_IDENTIFIER = com.shiptavio.elements;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
+				SUPPORTS_MACCATALYST = NO;
+				SUPPORTS_MAC_DESIGNED_FOR_IPHONE_IPAD = NO;
+				SUPPORTS_XR_DESIGNED_FOR_IPHONE_IPAD = NO;
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = 1;
+			};
+			name = Debug;
+		};
+		BC2900000000000000000072 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 3;
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_KEY_CFBundleDisplayName = "Elements";
+				INFOPLIST_KEY_ITSAppUsesNonExemptEncryption = NO;
+				INFOPLIST_KEY_NSCameraUsageDescription = "Take a photo to use as your Elements profile picture.";
+				INFOPLIST_KEY_NSPhotoLibraryUsageDescription = "Choose a photo to use as your Elements profile picture.";
+				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
+				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
+				INFOPLIST_KEY_UISupportedInterfaceOrientations = "UIInterfaceOrientationPortrait UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight";
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+				);
+				MARKETING_VERSION = 1.0.0;
+				PRODUCT_BUNDLE_IDENTIFIER = com.shiptavio.elements;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
+				SUPPORTS_MACCATALYST = NO;
+				SUPPORTS_MAC_DESIGNED_FOR_IPHONE_IPAD = NO;
+				SUPPORTS_XR_DESIGNED_FOR_IPHONE_IPAD = NO;
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = 1;
+			};
+			name = Release;
+		};
+		BC2900000000000000000073 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CLANG_ENABLE_MODULES = YES;
+				DEBUG_INFORMATION_FORMAT = dwarf;
+				ENABLE_TESTABILITY = YES;
+				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				ONLY_ACTIVE_ARCH = YES;
+				SDKROOT = iphoneos;
+				SWIFT_ACTIVE_COMPILATION_CONDITIONS = "DEBUG $(inherited)";
+				SWIFT_OPTIMIZATION_LEVEL = "-Onone";
+			};
+			name = Debug;
+		};
+		BC2900000000000000000074 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CLANG_ENABLE_MODULES = YES;
+				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
+				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				SDKROOT = iphoneos;
+				SWIFT_COMPILATION_MODE = wholemodule;
+				VALIDATE_PRODUCT = YES;
+			};
+			name = Release;
+		};
+/* End XCBuildConfiguration section */
+
+/* Begin XCConfigurationList section */
+		BC2900000000000000000081 /* Build configuration list for PBXNativeTarget "ElementsCustomer" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				BC2900000000000000000071 /* Debug */,
+				BC2900000000000000000072 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		BC2900000000000000000082 /* Build configuration list for PBXProject "ElementsCustomer" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				BC2900000000000000000073 /* Debug */,
+				BC2900000000000000000074 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+/* End XCConfigurationList section */
+	};
+	rootObject = BC2900000000000000000042 /* Project object */;
+}

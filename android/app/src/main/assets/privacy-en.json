@@ -1,0 +1,42 @@
+[
+  [
+    "Browsing on Android",
+    "You can browse without signing in. Search runs on your device. Your language and saved events stay on this device until you change them or erase local app data. Deleting your account leaves those settings in place. Favourites saved to your account through booking pages are stored on our servers."
+  ],
+  [
+    "Accounts and tickets",
+    "Registration is for adults aged 18 or older. Each event has its own entry rules. We use your name, email, phone, account ID and a password hash to verify your account, issue tickets and restore access. A profile photo is optional. We record booking choices, prices, discounts, acceptance of terms, ticket codes, entries and support or refund requests. We may need a public Instagram username to review a special reservation or a plate number and country of registration for parking."
+  ],
+  [
+    "Who handles your data",
+    "Authorized staff and event hosts use the details needed for bookings, parking, entry and customer service. They may use restricted reports and temporary offline entry lists. Hosting and email providers store data and deliver messages. Providers may process information outside Qatar. The app does not request your GPS location. Google Maps or OpenStreetMap may receive your IP address and the venue area when a map loads."
+  ],
+  [
+    "Payments",
+    "We send your name, email, phone, amount and transaction reference to SkipCash. You enter payment details on the provider’s checkout page. We receive transaction references, payment and refund status and sometimes a reason for a decline. SkipCash handles its records under its own privacy policy."
+  ],
+  [
+    "Cookies and choices",
+    "Essential cookies protect forms, keep you signed in for up to 12 hours and remember a guest cart for up to one hour and booking language for up to a year. Accept or decline optional analytics and change your choice in Cookie settings on booking pages. We remember the choice for 180 days. With permission, a visitor ID lasts up to 30 days, a traffic source cookie 30 minutes and a referral cookie 24 hours. We may connect event views to checkout and keep a referral credit with a paid order. You can book without analytics. Promotional messages require separate consent, which you can withdraw."
+  ],
+  [
+    "How long we keep data",
+    "We keep your profile and photo while you use the account. After 24 months of inactivity, we give you 30 days to sign in before closure. Open bookings and payments pause closure. Ticket history is available for up to 12 months after an event. We remove identifiable entry logs within 90 days and dispose of temporary registers within 48 hours after reconciliation. We clear parking and Instagram details within seven days of the event, cancellation or rejection."
+  ],
+  [
+    "Records and backups",
+    "Our limits are 90 days for detailed analytics and security logs, 12 months after closure for routine support and 30 days for rolling backups. We keep required business correspondence for five years and accounting records and supporting documents for ten years after the relevant year. We restrict access and may retain necessary records longer for legal obligations, investigations or open disputes."
+  ],
+  [
+    "Split payments and wallet",
+    "We record each share’s amount and status, wallet balances and transfers. The organizer sees payment progress. If the reservation expires before full payment, signed-in payers receive credit in their own wallet. If you pay as a guest, the organizer receives the credit and can see your phone number and amount. We use the recipient’s email to show their name before you confirm a transfer. Transfer history displays the other customer’s name. Share payment links only with their intended recipients. Choosing WhatsApp opens the link and invitation text in WhatsApp."
+  ],
+  [
+    "Deleting your account",
+    "Choose Account → Delete account. Enter the six-digit email code within ten minutes and confirm permanent deletion. We remove your profile and sign you out everywhere immediately unless wallet credit, active tickets, bookings, payments or refunds require staff review. In that case your account stays active. We aim to explain the next steps within seven days and notify you when deletion is complete. Required records may retain financial references and a disabled internal customer ID. Removing the app leaves the account open."
+  ],
+  [
+    "Your rights",
+    "Contact us to access, copy, correct or delete your data, object to processing or withdraw consent. We may verify your identity. We respond within 30 calendar days and explain any refusal. You may complain to Qatar’s National Cyber Security Agency."
+  ]
+]
