@@ -23,8 +23,8 @@ enum GoogleContract {
         let expires_in: Int
 
         var destination: URL? {
-            guard token(handle), (1...600).contains(expires_in),
-                  start_url == api + "begin?handle=" + handle else { return nil }
+            guard GoogleContract.token(handle), (1...600).contains(expires_in),
+                  start_url == GoogleContract.api + "begin?handle=" + handle else { return nil }
             return URL(string: start_url)
         }
     }
@@ -40,6 +40,20 @@ enum GoogleContract {
         cookie.name == name && cookie.domain == "elements.com.qa" && cookie.path == "/events/"
             && cookie.isSecure && cookie.isHTTPOnly && token(cookie.value)
             && (cookie.expiresDate ?? .distantPast) > Date()
+    }
+
+    static func sessions(_ cookies: [HTTPCookie]) -> [HTTPCookie] {
+        cookies.filter {
+            $0.name == "ee_ticketing_session" && ["elements.com.qa", ".elements.com.qa"].contains($0.domain)
+                && ["/", "/events", "/events/"].contains($0.path) && ($0.expiresDate ?? .distantFuture) > Date()
+        }
+    }
+
+    static func canInstall(over cookies: [HTTPCookie], replacing stale: String?) -> Bool {
+        let existing = sessions(cookies)
+        if existing.isEmpty { return true }
+        guard existing.count == 1, let stale, let old = existing.first else { return false }
+        return validCookie(old, name: "ee_ticketing_session") && old.value == stale
     }
 }
 
@@ -73,6 +87,27 @@ private final class GoogleAPI: NSObject, URLSessionTaskDelegate {
                     willPerformHTTPRedirection response: HTTPURLResponse, newRequest request: URLRequest,
                     completionHandler: @escaping (URLRequest?) -> Void) {
         completionHandler(nil)
+    }
+
+    // Revocation can precede cookie expiry. Never replace an unverified
+    // existing session on a network failure or if another login has won.
+    static func isRevoked(_ cookie: HTTPCookie) async throws -> Bool {
+        guard GoogleContract.validCookie(cookie, name: "ee_ticketing_session") else { return false }
+        let url = URL(string: "https://elements.com.qa/events/api/mobile/v1/account")!
+        var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 12)
+        request.setValue("application/json", forHTTPHeaderField: "Accept")
+        request.setValue("\(cookie.name)=\(cookie.value)", forHTTPHeaderField: "Cookie")
+        let config = URLSessionConfiguration.ephemeral
+        config.urlCache = nil
+        config.urlCredentialStorage = nil
+        config.httpCookieStorage = nil
+        config.httpShouldSetCookies = false
+        let client = URLSession(configuration: config, delegate: GoogleAPI(), delegateQueue: nil)
+        defer { client.invalidateAndCancel() }
+        let (data, response) = try await client.data(for: request)
+        guard let http = response as? HTTPURLResponse, http.url == url, http.mimeType == "application/json",
+              http.statusCode == 401, data.count <= 32768 else { return false }
+        return try JSONDecoder().decode(Failure.self, from: data).code == "sign_in_required"
     }
 
     // A fresh, isolated cookie jar preserves both Set-Cookie headers on finish.
@@ -116,6 +151,7 @@ private final class GoogleFlow: NSObject, ObservableObject, ASWebAuthenticationP
     private weak var anchor: UIWindow?
     private var operation: Task<Void, Never>?
     private var proof: [String: String] = [:]
+    private var revokedSession: String?
     private var validUntil = Date.distantPast
     private var attempt = UUID()
     private var signedIn: ((Bool) -> Void)?
@@ -133,6 +169,7 @@ private final class GoogleFlow: NSObject, ObservableObject, ASWebAuthenticationP
         session = nil
         signedIn = nil
         proof.removeAll()
+        revokedSession = nil
         validUntil = .distantPast
         busy = false
         needsProfile = false
@@ -149,6 +186,13 @@ private final class GoogleFlow: NSObject, ObservableObject, ASWebAuthenticationP
         let id = attempt
         operation = Task { [weak self] in
             do {
+                let active = GoogleContract.sessions(await view.configuration.websiteDataStore.httpCookieStore.allCookies())
+                if let existing = active.first {
+                    guard active.count == 1, try await GoogleAPI.isRevoked(existing) else { throw GoogleProblem.unavailable }
+                    guard id == self?.attempt else { return }
+                    self?.revokedSession = existing.value
+                }
+                try Task.checkCancellation()
                 // PHP requires SHA256 of the 64-character lowercase verifier.
                 let key = SymmetricKey(size: .bits256)
                 let verifier = key.withUnsafeBytes { $0.map { String(format: "%02x", $0) }.joined() }
@@ -207,6 +251,9 @@ private final class GoogleFlow: NSObject, ObservableObject, ASWebAuthenticationP
                 let (reply, cookies) = try await GoogleAPI.post(GoogleContract.Finish.self, path: "finish", fields: fields)
                 guard let self, id == self.attempt, let view = self.browser else { return }
                 if reply.status == "needs_profile", profile.isEmpty {
+                    // The provider callback gives the verified profile a fresh
+                    // 10-minute window. The server enforces the exact expiry.
+                    self.validUntil = Date().addingTimeInterval(600)
                     self.busy = false
                     self.needsProfile = true
                     return
@@ -219,14 +266,18 @@ private final class GoogleFlow: NSObject, ObservableObject, ASWebAuthenticationP
                 let store = view.configuration.websiteDataStore.httpCookieStore
                 let current = await store.allCookies()
                 guard self.attempt == id, !view.isLoading, view.url == url,
-                      !current.contains(where: { GoogleContract.validCookie($0, name: login.name) })
+                      GoogleContract.canInstall(over: current, replacing: self.revokedSession)
                 else { throw GoogleProblem.unavailable }
                 let cart = current.contains { GoogleContract.validCookie($0, name: "ee_ticketing_guest_cart") }
                 let next = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?.first { $0.name == "next" }
                 let returnToCart = cart || next?.value == "/cart/" || next?.value == "/cart"
                 let success = self.signedIn
                 await store.setCookie(csrf)
-                guard self.attempt == id, !view.isLoading, view.url == url else { throw GoogleProblem.unavailable }
+                let latest = await store.allCookies()
+                guard self.attempt == id, !view.isLoading, view.url == url,
+                      latest.contains(where: { $0.name == csrf.name && $0.value == csrf.value }),
+                      GoogleContract.canInstall(over: latest, replacing: self.revokedSession)
+                else { throw GoogleProblem.unavailable }
                 await store.setCookie(login)
                 let installed = await store.allCookies()
                 guard installed.contains(where: { $0.name == login.name && $0.value == login.value &&
@@ -295,14 +346,16 @@ struct AuthOptions: View {
 private struct GoogleProfile: View {
     @ObservedObject var flow: GoogleFlow
     let arabic: Bool
-    @Environment(\.scenePhase) private var phase
     @State private var first = ""
     @State private var last = ""
     @State private var age = ""
     @State private var gender = ""
     @State private var phone = ""
 
-    private var years: Int { Int(age.compactMap(\.wholeNumberValue).map(String.init).joined()) ?? 0 }
+    private var years: Int {
+        guard age.allSatisfy(\.isWholeNumber) else { return 0 }
+        return Int(age.compactMap(\.wholeNumberValue).map(String.init).joined()) ?? 0
+    }
 
     var body: some View {
         NavigationStack {
@@ -322,7 +375,7 @@ private struct GoogleProfile: View {
                     flow.finish(profile: ["first_name": first, "last_name": last, "age": String(years),
                                           "sex": gender, "phone": phone, "phone_country": "QA"])
                 }
-                .disabled(first.isEmpty || last.isEmpty || gender.isEmpty || phone.isEmpty || !(18...120).contains(years))
+                .disabled(first.isEmpty || last.isEmpty || gender.isEmpty || phone.isEmpty || years < 18)
                 if flow.busy { ProgressView() }
             }
             .privacySensitive()
@@ -336,7 +389,7 @@ private struct GoogleProfile: View {
             .disabled(flow.busy)
         }
         .interactiveDismissDisabled(flow.busy)
-        .overlay { if phase != .active { Color(white: 0.07).ignoresSafeArea() } }
+        .modifier(PrivacyCover(enabled: true))
         .environment(\.layoutDirection, arabic ? .rightToLeft : .leftToRight)
     }
 }

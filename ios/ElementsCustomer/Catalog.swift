@@ -251,6 +251,7 @@ struct CatalogView: View {
                 .multilineTextAlignment(.leading)
                 .contentShape(Rectangle())
             }
+            .accessibilityIdentifier("event.details")
             .accessibilityHint(arabic ? "عرض تفاصيل الفعالية" : "View event details")
             Divider().padding(.horizontal, 16)
             HStack(spacing: 4) {

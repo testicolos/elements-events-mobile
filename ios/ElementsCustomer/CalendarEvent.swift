@@ -22,7 +22,16 @@ struct CalendarEvent: Identifiable, Sendable {
         parser.calendar = Calendar(identifier: .gregorian)
         parser.timeZone = doha
         parser.dateFormat = ar ? "d MMMM yyyy, h:mm a 'بتوقيت الدوحة'" : "d MMMM yyyy, h:mm a 'Doha time'"
-        return parser.date(from: date.replacingOccurrences(of: "،", with: ","))
+        parser.isLenient = false
+        let input = date.replacingOccurrences(of: "،", with: ",")
+        // Some Foundation versions normalize out-of-range days into the
+        // following month even when leniency is disabled.
+        guard let day = Int(input.prefix(while: { $0.isNumber }).compactMap(\.wholeNumberValue).map(String.init).joined()),
+              let parsed = parser.date(from: input) else { return nil }
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = doha
+        guard calendar.component(.day, from: parsed) == day else { return nil }
+        return parsed
     }
 
     // Both the public HTML and the isolated WebKit snapshot use the same
@@ -98,7 +107,7 @@ struct EventCalendarButton: View {
     @State private var detail: CalendarEvent?
 
     var body: some View {
-        Group {
+        ZStack {
             if let detail {
                 CalendarAction(arabic: arabic, compact: true) { detail }
             } else {

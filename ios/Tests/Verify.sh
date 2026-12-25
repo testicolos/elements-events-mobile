@@ -14,10 +14,7 @@ devices=json.load(sys.stdin)["devices"]
 print(next(d["udid"] for k in sorted(devices,reverse=True) if ".iOS-" in k for d in devices[k] if d["name"] in ["iPhone 17","iPhone 16","iPhone 16e","iPhone 15","iPhone 17 Pro","iPhone 16 Pro"]))')
 xcrun simctl list devices available | grep "$device" | tee "$output/model.txt"
 xcrun simctl boot "$device" || xcrun simctl bootstatus "$device" -b
-for file in LinkChecks CatalogChecks StateChecks CalendarChecks; do
-  xcrun swiftc ElementsCustomer/CalendarEvent.swift ElementsCustomer/CustomerState.swift ElementsCustomer/LiveLinks.swift ElementsCustomer/Catalog.swift Tests/$file.swift -o "$tmp/$file"
-  "$tmp/$file" | tee -a "$output/checks.txt"
-done
+xcrun simctl getenv "$device" SIMULATOR_RUNTIME_VERSION > "$output/runtime.txt" || true
 xcodebuild build -project ElementsCustomer.xcodeproj -scheme ElementsCustomer -configuration Release -destination 'generic/platform=iOS' -derivedDataPath "$tmp/Device" CODE_SIGNING_ALLOWED=NO -quiet
 release="$tmp/Device/Build/Products/Release-iphoneos/ElementsCustomer.app"
 ditto -c -k --keepParent "$release" "$output/Unsigned-iPhoneOS.zip"
@@ -33,8 +30,17 @@ xcodebuild build-for-testing "${project[@]}" -quiet
 xcrun simctl bootstatus "$device" -b
 xcrun simctl status_bar "$device" override --time 9:41 --batteryState charged --batteryLevel 100 --wifiBars 3 --cellularBars 4 || true
 ditto -c -k --keepParent "$tmp/UICheck/Build/Products/Debug-iphonesimulator/ElementsCustomer.app" "$output/Simulator.zip"
+# The deliverable simulator build above uses the normal website.
+# Rebuild only the disposable test application with isolated member fixtures.
+ELEMENTS_TEMP_PROJECT="$tmp" python3 Tests/SimulatedMember.py
+xcodebuild build-for-testing "${project[@]}" -quiet
 status=0
 xcodebuild test-without-building "${project[@]}" -resultBundlePath "$tmp/Walkthrough.xcresult" -quiet || status=$?
 xcrun xcresulttool get test-results summary --path "$tmp/Walkthrough.xcresult" > "$output/results.json"
 xcrun xcresulttool export attachments --path "$tmp/Walkthrough.xcresult" --output-path "$output/Screens"
+cd "$output/.."
+for file in LinkChecks CatalogChecks StateChecks CalendarChecks AuthChecks; do
+  xcrun swiftc ElementsCustomer/AuthOptions.swift ElementsCustomer/CalendarEvent.swift ElementsCustomer/CustomerState.swift ElementsCustomer/LiveLinks.swift ElementsCustomer/Catalog.swift Tests/$file.swift -o "$tmp/$file"
+  "$tmp/$file" | tee -a "$output/checks.txt"
+done
 exit "$status"
