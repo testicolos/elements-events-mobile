@@ -15,6 +15,13 @@ print(next(d["udid"] for k in sorted(devices,reverse=True) if ".iOS-" in k for d
 xcrun simctl list devices available | grep "$device" | tee "$output/model.txt"
 xcrun simctl boot "$device" || xcrun simctl bootstatus "$device" -b
 xcrun simctl getenv "$device" SIMULATOR_RUNTIME_VERSION > "$output/runtime.txt" || true
+(
+for file in LinkChecks CatalogChecks StateChecks CalendarChecks AuthChecks; do
+  xcrun swiftc ElementsCustomer/AuthOptions.swift ElementsCustomer/CalendarEvent.swift ElementsCustomer/CustomerState.swift ElementsCustomer/LiveLinks.swift ElementsCustomer/Catalog.swift Tests/$file.swift -o "$tmp/$file"
+  "$tmp/$file" | tee -a "$output/checks.txt"
+done
+) &
+contract_pid=$!
 xcodebuild build -project ElementsCustomer.xcodeproj -scheme ElementsCustomer -configuration Release -destination 'generic/platform=iOS' -derivedDataPath "$tmp/Device" CODE_SIGNING_ALLOWED=NO -quiet
 release="$tmp/Device/Build/Products/Release-iphoneos/ElementsCustomer.app"
 ditto -c -k --keepParent "$release" "$output/Unsigned-iPhoneOS.zip"
@@ -39,8 +46,5 @@ xcodebuild test-without-building "${project[@]}" -resultBundlePath "$tmp/Walkthr
 xcrun xcresulttool get test-results summary --path "$tmp/Walkthrough.xcresult" > "$output/results.json"
 xcrun xcresulttool export attachments --path "$tmp/Walkthrough.xcresult" --output-path "$output/Screens"
 cd "$output/.."
-for file in LinkChecks CatalogChecks StateChecks CalendarChecks AuthChecks; do
-  xcrun swiftc ElementsCustomer/AuthOptions.swift ElementsCustomer/CalendarEvent.swift ElementsCustomer/CustomerState.swift ElementsCustomer/LiveLinks.swift ElementsCustomer/Catalog.swift Tests/$file.swift -o "$tmp/$file"
-  "$tmp/$file" | tee -a "$output/checks.txt"
-done
+wait "$contract_pid" || status=1
 exit "$status"

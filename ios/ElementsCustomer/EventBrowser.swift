@@ -161,12 +161,26 @@ private final class EventBrowser: NSObject, ObservableObject, WKNavigationDelega
             try? await Task.sleep(for: .milliseconds(400))
             guard !Task.isCancelled, let self, self.generation == token, !self.view.isLoading else { return }
             let healthy = try? await self.view.evaluateJavaScript(
-                "!!(document.body && document.body.childElementCount && document.documentElement.clientWidth)",
+                """
+                (() => {
+                  if (location.origin !== 'https://elements.com.qa' || !document.body) return false;
+                  const root = document.documentElement;
+                  root.classList.remove('ee-page-loading', 'ee-page-ready');
+                  const main = document.querySelector('main.ee-main') || document.body;
+                  const style = getComputedStyle(document.body);
+                  const rect = main.getBoundingClientRect();
+                  return !!(main.childElementCount && rect.width && rect.height &&
+                    style.visibility !== 'hidden' && style.display !== 'none' && Number(style.opacity) > 0);
+                })()
+                """,
                 in: nil, contentWorld: .defaultClient) as? Bool
             guard !Task.isCancelled, self.foreground, self.generation == token,
                   self.recovery.awaitingReturn == nil, !self.view.isLoading else { return }
             if healthy != true || self.view.url == nil { self.recover() }
             else {
+                self.view.setNeedsLayout()
+                self.view.layoutIfNeeded()
+                self.view.setNeedsDisplay()
                 self.end()
                 self.checkPaymentResult()
             }

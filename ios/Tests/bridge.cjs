@@ -10,7 +10,7 @@ const assert = require('node:assert/strict');
   try {
     for (const lang of ['en', 'ar']) {
       const page = await browser.newPage({viewport: {width:390, height:844}, isMobile:true, hasTouch:true});
-      const html = '<html lang="' + lang + '"><header class="ee-site-header"><a data-ee-cart-count="0"><span class="ee-site-cart__count" hidden></span></a></header>' +
+      const html = '<html class="ee-page-loading" lang="' + lang + '"><header class="ee-site-header"><a data-ee-cart-count="0"><span class="ee-site-cart__count" hidden></span></a></header>' +
         '<main class="ee-main"><form action="/events/sign-in/google/" method="post"></form><form data-ee-payment-submit><button>Pay</button></form><button data-ee-ticket-submit disabled>Continue</button></main></html>';
       await page.route('**/*', route => route.fulfill({ body:html, contentType:'text/html' }));
       const bridge = fs.readFileSync(path.resolve(__dirname, '../ElementsCustomer/CustomerBridge.js'), 'utf8');
@@ -26,6 +26,9 @@ const assert = require('node:assert/strict');
           continue;
         }
         assert.equal(await page.locator('header').isVisible(), false);
+        assert.equal(await page.locator('.ee-page-loading').count(),0);
+        await page.evaluate(()=>{document.documentElement.classList.add('ee-page-ready');window.dispatchEvent(new Event('pageshow'));});
+        assert.equal(await page.locator('.ee-page-ready').count(),0);
         assert.equal(await page.locator('form[action*="/sign-in/google"]').count(),0);
         for (const n of [1, 3, 2, 0, 105]) {
           await page.evaluate(n => {

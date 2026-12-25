@@ -46,9 +46,24 @@ final class Walkthrough: XCTestCase {
         XCTAssertTrue(app.buttons["Close"].firstMatch.waitForExistence(timeout: 10))
         capture("05-Web-resumed")
         XCTAssertTrue(app.webViews.firstMatch.exists)
+        let email = app.webViews.textFields.firstMatch
+        XCTAssertTrue(email.waitForExistence(timeout: 6) && email.isHittable)
+        // Only type a synthetic fragment. Never post a live login.
+        email.tap()
+        email.typeText("test")
+        resume(app)
+        XCTAssertEqual(email.value as? String, "test")
+        capture("13-Retained-input")
         XCTAssertTrue(app.buttons["auth.google"].firstMatch.waitForExistence(timeout: 6))
         app.buttons["Close"].firstMatch.tap()
         XCTAssertTrue(account.waitForExistence(timeout: 6))
+        account.tap()
+        // Process arguments override defaults, including writes made by
+        // the language switch. Relaunch using the device language alone.
+        app.terminate()
+        app.launchArguments = ["-AppleLanguages", "(en)"]
+        app.launch()
+        XCTAssertTrue(account.waitForExistence(timeout: 10))
         account.tap()
         app.buttons["العربية"].firstMatch.tap()
         XCTAssertTrue(app.buttons["إنشاء حساب"].firstMatch.waitForExistence(timeout: 6))

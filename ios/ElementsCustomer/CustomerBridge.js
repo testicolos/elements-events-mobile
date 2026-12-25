@@ -5,6 +5,17 @@
   if (location.origin !== 'https://elements.com.qa' || !location.pathname.startsWith('/events/')) return;
   const main = document.querySelector('main.ee-main');
   if (!main) return;
+  // The first-party web shell fades the entire body from zero opacity.
+  // An application switch can freeze that animation on the transparent
+  // frame even when the live DOM and all user inputs are still intact.
+  const reveal = () => {
+    if (document.visibilityState === 'hidden') return;
+    document.documentElement.classList.remove('ee-page-loading','ee-page-ready');
+    document.body.getBoundingClientRect();
+  };
+  document.addEventListener('visibilitychange', reveal);
+  window.addEventListener('pageshow', reveal);
+  reveal();
   const header = document.querySelector('header.ee-site-header');
   const cart = header?.querySelector('[data-ee-cart-count]');
   const badge = cart?.querySelector('.ee-site-cart__count');
