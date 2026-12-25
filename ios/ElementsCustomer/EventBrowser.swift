@@ -8,6 +8,20 @@ private struct HostedPayment: Identifiable {
 }
 
 @MainActor
+private final class CartMessage: NSObject, WKScriptMessageHandler {
+    weak var session: CustomerSession?
+    weak var view: WKWebView?
+    func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
+        guard message.frameInfo.isMainFrame, message.webView === view,
+              message.frameInfo.securityOrigin.protocol == "https",
+              message.frameInfo.securityOrigin.host == "elements.com.qa",
+              let page = message.frameInfo.request.url, LiveLinks.isCustomerPage(page),
+              page.path == view?.url?.path, let count = message.body as? Int else { return }
+        session?.observeCart(count)
+    }
+}
+
+@MainActor
 private final class EventBrowser: NSObject, ObservableObject, WKNavigationDelegate {
     let view: WKWebView
     @Published var payment: HostedPayment?
@@ -15,49 +29,38 @@ private final class EventBrowser: NSObject, ObservableObject, WKNavigationDelega
     @Published private(set) var busy = false
     @Published private(set) var back = false
     @Published private(set) var failed = false
-    private var returnURL: URL?
-    private var retryURL: URL
-    private var canReturn = true
-    private var submittedPage: URL?
+    @Published private(set) var pageRevision = 0
+    @Published var offerCancellation = false
+    private var recovery: BrowserRecovery
+    private let initial: URL
     private let arabic: Bool
+    private var generation = 0
+    private var foreground = true
+    private var terminated = false
+    private var recoveryCount = 0
+    private var check: Task<Void, Never>?
+    private var timeout: Task<Void, Never>?
+    private var poll: Task<Void, Never>?
+    private var pollCount = 0
+    private var justReturned = false
+    private var restoreOffset: CGPoint?
 
-    init(initial: URL, arabic: Bool) {
+    init(initial: URL, arabic: Bool, session: CustomerSession) {
+        self.initial = initial
         self.arabic = arabic
-        retryURL = initial
+        recovery = BrowserRecovery(initial: initial)
         let config = WKWebViewConfiguration()
         config.websiteDataStore = .default()
         config.allowsInlineMediaPlayback = true
-        config.applicationNameForUserAgent = "ElementsCustomer/1.0"
-        // Use the existing email registration and login forms. Remove website
-        // navigation in the app only. The native menu uses the mobile logout API.
-        let adapt = """
-        if (location.origin === 'https://elements.com.qa' && location.pathname.startsWith('/events/')) {
-          const main = document.querySelector('main.ee-main');
-          if (main) {
-            const trim = () => document.querySelectorAll('header.ee-site-header, footer#colophon, nav.ee-nav, .ee-google-sign-in, form[action*="/sign-in/google"], .ee-site-menu-toggle, .hc-nav-trigger, .hc-offcanvas-nav').forEach(n => n.remove());
-            trim();
-            document.addEventListener('DOMContentLoaded', trim, {once:true});
-            window.addEventListener('load', trim, {once:true});
-            document.documentElement.style.setProperty('--ee-site-header-height','0px');
-            // The site's floating Continue button can hide reservation links on
-            // iPhone. Keep it in the summary until there is a valid selection.
-            const submit = main.querySelector('[data-ee-ticket-submit]');
-            if (submit) {
-              const place = () => {
-                if (submit.disabled) {
-                  submit.style.setProperty('position','static','important');
-                } else {
-                  submit.style.removeProperty('position');
-                }
-              };
-              place();
-              new MutationObserver(place).observe(submit,{attributes:true,attributeFilter:['disabled']});
-            }
-          }
+        config.applicationNameForUserAgent = "ElementsCustomer/1.0.1"
+        let bridge = CartMessage()
+        bridge.session = session
+        config.userContentController.add(bridge, contentWorld: .defaultClient, name: "elementsCart")
+        if let resource = Bundle.main.url(forResource: "CustomerBridge", withExtension: "js"),
+           let script = try? String(contentsOf: resource, encoding: .utf8) {
+            config.userContentController.addUserScript(WKUserScript(source: script, injectionTime: .atDocumentEnd,
+                                                                     forMainFrameOnly: true, in: .defaultClient))
         }
-        """
-        config.userContentController.addUserScript(WKUserScript(source: adapt, injectionTime: .atDocumentEnd,
-                                                                 forMainFrameOnly: true, in: .defaultClient))
         if let resource = Bundle.main.url(forResource: "CustomerLanguage", withExtension: "js"),
            let script = try? String(contentsOf: resource, encoding: .utf8) {
             let source = "(function(arabic) {\n" + script + "\n})(\(arabic ? "true" : "false"));"
@@ -66,8 +69,9 @@ private final class EventBrowser: NSObject, ObservableObject, WKNavigationDelega
         }
         view = WKWebView(frame: .zero, configuration: config)
         super.init()
+        bridge.view = view
         view.navigationDelegate = self
-        view.isOpaque = false
+        view.isOpaque = true
         view.backgroundColor = .black
         view.underPageBackgroundColor = .black
         view.allowsLinkPreview = false
@@ -75,38 +79,154 @@ private final class EventBrowser: NSObject, ObservableObject, WKNavigationDelega
         load(initial)
     }
 
-    func load(_ url: URL) {
-        guard LiveLinks.isCustomerPage(url) else { return }
-        submittedPage = nil
-        failed = false
+    private func start() {
+        generation &+= 1
+        check?.cancel()
+        poll?.cancel()
         busy = true
-        retryURL = url
-        view.load(URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 25))
-    }
-
-    func retry() { load(retryURL) }
-
-    func previous() {
-        if canReturn, let url = view.backForwardList.backItem?.url,
-           LiveLinks.isCustomerPage(url) {
-            // History is limited to the navigation before the first form POST.
-            view.goBack()
+        failed = false
+        timeout?.cancel()
+        let token = generation
+        timeout = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(35))
+            guard !Task.isCancelled, let self, self.busy, self.generation == token,
+                  self.foreground, self.recovery.awaitingReturn == nil else { return }
+            self.view.stopLoading()
+            self.end(failure: true)
         }
     }
 
+    func load(_ url: URL) {
+        guard LiveLinks.isCustomerPage(url), recovery.awaitingReturn == nil else { return }
+        recovery.finish(nil)
+        recovery.navigate(url, get: true)
+        start()
+        view.load(URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 25))
+    }
+
+    func retry() {
+        recoveryCount = 0
+        load(LiveLinks.localized(recovery.safePage, arabic: arabic))
+    }
+
+    func didAuthenticate(resumeCart: Bool) {
+        // Let the authenticated site merge a guest selection into the customer's cart.
+        let destination = resumeCart ? URL(string: "https://elements.com.qa/events/sign-in/?next=%2Fcart%2F")! : ["/events/sign-in","/events/register"].contains(initial.path)
+            ? LiveLinks.page("profile/") : initial
+        recovery.reset(to: destination)
+        load(LiveLinks.localized(destination, arabic: arabic))
+    }
+
+    func previous() {
+        if !busy, recovery.mayGoBack, let url = view.backForwardList.backItem?.url,
+           LiveLinks.isCustomerPage(url) { view.goBack() }
+    }
+
     func refreshPayment() {
-        guard let status = returnURL else { return }
-        returnURL = nil
-        canReturn = false
-        back = false
-        load(status)
+        guard let status = recovery.takeReturn() else { return }
+        terminated = false
+        pollCount = 0
+        justReturned = true
+        load(LiveLinks.localized(status, arabic: arabic))
     }
 
     private func end(failure: Bool = false) {
+        timeout?.cancel()
         busy = false
-        submittedPage = nil
-        back = canReturn && view.canGoBack
+        back = recovery.mayGoBack && view.canGoBack
         failed = failure
+    }
+
+    func sceneChanged(active: Bool) {
+        foreground = active
+        check?.cancel()
+        guard active else {
+            restoreOffset = view.scrollView.contentOffset
+            return
+        }
+        guard recovery.awaitingReturn == nil, !failed else { return }
+        if terminated { recover(); return }
+        if busy && view.isLoading { start(); return }
+        // Only a missing/dead document warrants a GET. Preserve form state,
+        // scroll offset and JS heap on an ordinary foreground transition.
+        let token = generation
+        timeout?.cancel()
+        timeout = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(6))
+            guard !Task.isCancelled, let self, self.foreground, self.generation == token,
+                  self.recovery.awaitingReturn == nil, !self.view.isLoading else { return }
+            self.recover()
+        }
+        check = Task { [weak self] in
+            try? await Task.sleep(for: .milliseconds(400))
+            guard !Task.isCancelled, let self, self.generation == token, !self.view.isLoading else { return }
+            let healthy = try? await self.view.evaluateJavaScript(
+                "!!(document.body && document.body.childElementCount && document.documentElement.clientWidth)",
+                in: nil, contentWorld: .defaultClient) as? Bool
+            guard !Task.isCancelled, self.foreground, self.generation == token,
+                  self.recovery.awaitingReturn == nil, !self.view.isLoading else { return }
+            if healthy != true || self.view.url == nil { self.recover() }
+            else {
+                self.end()
+                self.checkPaymentResult()
+            }
+        }
+    }
+
+    private func recover() {
+        guard foreground, recovery.awaitingReturn == nil else { return }
+        terminated = false
+        guard recoveryCount < 2 else { end(failure: true); return }
+        recoveryCount += 1
+        let target = LiveLinks.localized(recovery.safePage, arabic: arabic)
+        recovery.reset(to: target)
+        load(target)
+    }
+
+    private func checkPaymentResult() {
+        guard let url = view.url, LiveLinks.isCustomerPage(url), ["/events/payment-return","/events/payment-return/"].contains(url.path),
+              foreground, !busy, recovery.awaitingReturn == nil else { return }
+        let token = generation
+        poll?.cancel()
+        poll = Task { [weak self] in
+            guard let self else { return }
+            let script = """
+                (() => {
+                  const result = document.querySelector('main [data-payment-result]');
+                  if (!result) return '';
+                  if (result.querySelector('form[data-ee-checkout-cancel]')) return 'canCancel';
+                  return result.dataset.paymentResult;
+                })()
+                """
+            let state = try? await self.view.evaluateJavaScript(script, in: nil, contentWorld: .defaultClient) as? String
+            guard !Task.isCancelled, self.generation == token, self.foreground else { return }
+            if state == "canCancel", self.justReturned {
+                self.justReturned = false
+                self.offerCancellation = true
+            } else if (state == "pending" || state == "checking"), self.pollCount < 3 {
+                self.pollCount += 1
+                try? await Task.sleep(for: .seconds(4 * self.pollCount))
+                guard !Task.isCancelled, self.generation == token, self.foreground, self.view.url == url else { return }
+                self.load(url)
+            } else if state != "checking" && state != "pending" { self.justReturned = false }
+        }
+    }
+
+    func cancelUnpaid() {
+        guard let page = view.url, LiveLinks.isCustomerPage(page), ["/events/payment-return","/events/payment-return/"].contains(page.path),
+              recovery.awaitingReturn == nil, !busy else { return }
+        // Use only the authenticated, CSRF-bound form that Elements offers
+        // after checking this attempt. The server rechecks before release.
+        let script = #"""
+          (() => {
+            const form = document.querySelector('main [data-payment-result] form[data-ee-checkout-cancel]');
+            if (!form || form.method !== 'post' || form.elements.outcome?.value !== 'cancel') return;
+            const url = new URL(form.action);
+            if (url.origin === location.origin && /^\/events\/cart-checkout\/[1-9][0-9]*\/?$/.test(url.pathname))
+              form.requestSubmit();
+          })()
+          """#
+        view.evaluateJavaScript(script, in: nil, in: .defaultClient, completionHandler: nil)
     }
 
     func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction,
@@ -122,22 +242,22 @@ private final class EventBrowser: NSObject, ObservableObject, WKNavigationDelega
             return
         }
         guard LiveLinks.isCustomerPage(url) else {
-            let source = submittedPage ?? webView.url
+            let frameURL = action.sourceFrame.request.url.flatMap { LiveLinks.isCustomerPage($0) ? $0 : nil }
+            let source = recovery.submission ?? frameURL ?? webView.url
             decisionHandler(.cancel)
             if get, action.sourceFrame.isMainFrame,
-               let status = LiveLinks.paymentStatus(for: url, from: source) {
-                guard payment == nil, returnURL == nil else { return }
+               payment == nil, recovery.beginPayment(url, origin: source) {
                 end()
-                returnURL = LiveLinks.localized(status, arabic: arabic)
                 payment = HostedPayment(url: url)
             } else if clicked && get && (LiveLinks.external(url) || LiveLinks.isShareMessage(url, from: webView.url)) {
                 UIApplication.shared.open(url)
-            } else if url.host == "api.skipcash.app" {
-                retryURL = LiveLinks.localized(LiveLinks.recoveryPage(for: source ?? LiveLinks.root), arabic: arabic)
+            } else if url.host == "api.skipcash.app", recovery.awaitingReturn == nil {
+                recovery.rejectPayment(from: source)
                 end(failure: true)
             }
             return
         }
+        guard recovery.awaitingReturn == nil else { decisionHandler(.cancel); return }
         if get && LiveLinks.isCatalog(url) && (clicked || action.navigationType == .other) {
             decisionHandler(.cancel)
             catalogRequested = true
@@ -150,9 +270,15 @@ private final class EventBrowser: NSObject, ObservableObject, WKNavigationDelega
         }
         // Preserve the originating form's path through a hosted 303 redirect.
         // A retry always opens a GET, never a POST with a transfer or card amount.
-        submittedPage = get ? nil : url
-        if !get { canReturn = false; back = false }
-        retryURL = get ? url : LiveLinks.localized(LiveLinks.recoveryPage(for: url), arabic: arabic)
+        if !get {
+            if recovery.submission != nil && action.navigationType == .formSubmitted {
+                decisionHandler(.cancel)
+                return
+            }
+            back = false
+            justReturned = false
+        }
+        recovery.navigate(url, get: get)
         decisionHandler(.allow)
     }
 
@@ -170,11 +296,26 @@ private final class EventBrowser: NSObject, ObservableObject, WKNavigationDelega
     }
 
     func webView(_ webView: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) {
-        busy = true
-        failed = false
+        start()
     }
-    func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) { end() }
-    func webViewWebContentProcessDidTerminate(_ webView: WKWebView) { end(failure: true) }
+    func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+        recovery.finish(webView.url)
+        if recoveryCount > 0, let point = restoreOffset {
+            webView.scrollView.setContentOffset(point, animated: false)
+        }
+        restoreOffset = nil
+        recoveryCount = 0
+        pageRevision &+= 1
+        end()
+        checkPaymentResult()
+    }
+    func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
+        terminated = true
+        generation &+= 1
+        timeout?.cancel()
+        poll?.cancel()
+        recover()
+    }
     func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
         if (error as? URLError)?.code != .cancelled && (error as NSError).code != 102 { end(failure: true) }
     }
@@ -216,7 +357,7 @@ struct WebScreen: View {
     let showEvents: () -> Void
 
     init(initial: URL, arabic: Bool, session: CustomerSession, showEvents: @escaping () -> Void) {
-        _browser = StateObject(wrappedValue: EventBrowser(initial: initial, arabic: arabic))
+        _browser = StateObject(wrappedValue: EventBrowser(initial: initial, arabic: arabic, session: session))
         self.session = session
         self.arabic = arabic
         self.showEvents = showEvents
@@ -238,9 +379,13 @@ struct WebScreen: View {
                 Text(arabic ? "إليمنتس" : "Elements").font(.headline)
                     .lineLimit(1).minimumScaleFactor(0.65)
                 Spacer(minLength: 0)
-                Button { browser.load(LiveLinks.localized(LiveLinks.page("cart/"), arabic: arabic)) } label: {
-                    Image(systemName: "bag").frame(width: 44, height: 44)
-                }.accessibilityLabel(arabic ? "السلة" : "Cart")
+                if !browser.busy && !browser.failed {
+                    EventCalendarButton(webView: browser.view, arabic: arabic)
+                        .id(browser.pageRevision)
+                }
+                CartButton(session: session, arabic: arabic) {
+                    browser.load(LiveLinks.localized(LiveLinks.page("cart/"), arabic: arabic))
+                }.disabled(browser.busy)
                 CustomerMenu(session: session, arabic: arabic, open: { destination in
                     browser.load(LiveLinks.localized(destination, arabic: arabic))
                 }) {
@@ -249,6 +394,12 @@ struct WebScreen: View {
                 }.disabled(browser.busy)
             }.tint(.white).padding(.horizontal, 6)
             Divider()
+            if !browser.busy && !browser.failed && !session.signedIn {
+                AuthOptions(browser: browser.view, arabic: arabic, didSignIn: { resumeCart in
+                    browser.didAuthenticate(resumeCart: resumeCart)
+                    Task { await session.refresh() }
+                }).id(browser.pageRevision)
+            }
             if browser.failed {
                 ContentUnavailableView {
                     Label(arabic ? "تعذر فتح الصفحة" : "Page unavailable", systemImage: "wifi.exclamationmark")
@@ -270,10 +421,23 @@ struct WebScreen: View {
         .background(.black)
         .disabled(session.signingOut)
         .allowsHitTesting(!session.signingOut)
-        .task(id: browser.busy) {
-            if !browser.busy { await session.refresh() }
+        .task(id: browser.pageRevision) {
+            if browser.pageRevision > 0 { await session.refresh() }
         }
-        .overlay { if phase != .active { Color.black.ignoresSafeArea() } }
+        .modifier(PrivacyCover(enabled: true))
+        .onChange(of: phase, initial: true) { _, value in
+            browser.sceneChanged(active: value == .active)
+            if value == .active { Task { await session.refresh() } }
+        }
+        .alert(arabic ? "العودة إلى السلة؟" : "Return to cart?", isPresented: $browser.offerCancellation) {
+            Button(arabic ? "إلغاء الطلب غير المدفوع" : "Cancel unpaid checkout", role: .destructive) { browser.cancelUnpaid() }
+            Button(arabic ? "عرض الحالة" : "View status", role: .cancel) {}
+        } message: {
+            Text(arabic ? "سنتحقق من الدفع مجدداً قبل إلغاء الطلب." : "Elements will recheck payment before releasing the reservation.")
+        }
+        .onReceive(NotificationCenter.default.publisher(for: UIApplication.didBecomeActiveNotification)) { _ in
+            browser.sceneChanged(active: true)
+        }
         .onChange(of: browser.catalogRequested) { _, requested in
             if requested { showEvents(); dismiss() }
         }

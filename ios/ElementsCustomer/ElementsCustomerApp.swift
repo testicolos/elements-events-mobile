@@ -36,6 +36,63 @@ private struct Destination: Identifiable {
     let url: URL
 }
 
+// SwiftUI can report .inactive while a system sheet is in front. Cover
+// app snapshots on backgrounding, then remove the cover on activation
+// independently of network completion. Keep the underlying views mounted.
+struct PrivacyCover: ViewModifier {
+    let enabled: Bool
+    @Environment(\.scenePhase) private var phase
+    @State private var concealed = false
+
+    func body(content: Content) -> some View {
+        content
+            .overlay {
+                if enabled && concealed {
+                    ZStack {
+                        Color(white: 0.055).ignoresSafeArea()
+                        Image("ElementsMark").resizable().scaledToFit().frame(width: 54)
+                    }
+                    .accessibilityHidden(true)
+                }
+            }
+            .onChange(of: phase, initial: true) { _, value in
+                if value == .background { concealed = true }
+                if value == .active { concealed = false }
+            }
+            .onReceive(NotificationCenter.default.publisher(for: UIApplication.willResignActiveNotification)) { _ in
+                concealed = true
+            }
+            .onReceive(NotificationCenter.default.publisher(for: UIApplication.didBecomeActiveNotification)) { _ in
+                concealed = false
+            }
+    }
+}
+
+struct CartButton: View {
+    @ObservedObject var session: CustomerSession
+    let arabic: Bool
+    let open: () -> Void
+    var body: some View {
+        Button(action: open) {
+            Image(systemName: "bag").font(.title3).frame(width: 44, height: 44)
+                .overlay(alignment: .topTrailing) {
+                    if session.cartCount > 0 {
+                        Text(session.cartCount > 99 ? "99+" : String(session.cartCount))
+                            .font(.caption2.bold().monospacedDigit())
+                            .foregroundStyle(.white).padding(.horizontal, 4)
+                            .frame(minWidth: 18, minHeight: 18)
+                            .background(Color(red: 0.79, green: 0.02, blue: 0.12), in: Capsule())
+                            .accessibilityHidden(true)
+                    }
+                }
+        }
+        .tint(.white)
+        .accessibilityLabel(arabic ? "السلة" : "Cart")
+        .accessibilityValue(session.cartCount.formatted())
+        .accessibilityIdentifier("customer.cart")
+    }
+}
+
 struct CustomerMenu: View {
     @ObservedObject var session: CustomerSession
     let arabic: Bool
@@ -122,10 +179,7 @@ private struct CustomerHome: View {
                 }.accessibilityAddTraits(.isHeader)
                 Spacer(minLength: 0)
                 languageSwitch
-                Button { open(LiveLinks.page("cart/")) } label: {
-                    Image(systemName: "bag").font(.title3).frame(width: 44, height: 44)
-                        .accessibilityLabel(arabic ? "السلة" : "Cart")
-                }.tint(.white)
+                CartButton(session: session, arabic: arabic) { open(LiveLinks.page("cart/")) }
                 CustomerMenu(session: session, arabic: arabic, open: open) {
                     ticketsRevision = UUID()
                     tab = .events
@@ -140,7 +194,10 @@ private struct CustomerHome: View {
                 case .tickets:
                     TicketsView(arabic: arabic, onOpen: open).id(ticketsRevision)
                 case .account:
-                    AccountLinks(arabic: arabic, open: open)
+                    AccountLinks(session: session, arabic: arabic, open: open) {
+                        ticketsRevision = UUID()
+                        tab = .events
+                    }
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -183,9 +240,8 @@ private struct CustomerHome: View {
         }) { destination in
             WebScreen(initial: destination.url, arabic: arabic, session: session) { tab = .events }
         }
-        .overlay {
-            if phase != .active && tab == .tickets { Color.black.ignoresSafeArea() }
-        }
+        .modifier(PrivacyCover(enabled: tab == .tickets || tab == .account))
+        .onChange(of: session.signedIn) { ticketsRevision = UUID() }
         .environment(\.layoutDirection, arabic ? .rightToLeft : .leftToRight)
         .environment(\.locale, Locale(identifier: arabic ? "ar_QA" : "en_QA"))
     }
@@ -202,8 +258,11 @@ private struct CustomerHome: View {
 }
 
 private struct AccountLinks: View {
+    @ObservedObject var session: CustomerSession
     let arabic: Bool
     let open: (URL) -> Void
+    let didSignOut: () -> Void
+    @State private var logoutFailed = false
     @State private var showingPrivacy = false
     @State private var invitation = ""
     @State private var invalidInvitation = false
@@ -221,11 +280,27 @@ private struct AccountLinks: View {
     var body: some View {
         List {
             Section {
-                row("Profile and sign-in", "الملف الشخصي وتسجيل الدخول", "person", "profile/")
-                row("My wallet", "محفظتي", "wallet.pass", "wallet/")
-                row("Orders and receipts", "الطلبات والإيصالات", "receipt", "order-history/")
-                row("Reservation requests", "طلبات الحجز", "calendar.badge.clock", "booth-requests/")
-                row("My tickets and refunds", "التذاكر والاسترداد", "ticket", "my-tickets/")
+                if session.signedIn {
+                    row("Profile", "الملف الشخصي", "person", "profile/")
+                    row("My wallet", "محفظتي", "wallet.pass", "wallet/")
+                    row("Orders and receipts", "الطلبات والإيصالات", "receipt", "order-history/")
+                    row("Reservation requests", "طلبات الحجز", "calendar.badge.clock", "booth-requests/")
+                    row("My tickets and refunds", "التذاكر والاسترداد", "ticket", "my-tickets/")
+                    Button(role: .destructive) {
+                        Task {
+                            do {
+                                try await session.signOut()
+                                didSignOut()
+                            } catch { logoutFailed = true }
+                        }
+                    } label: {
+                        Label(arabic ? "تسجيل الخروج" : "Sign out", systemImage: "rectangle.portrait.and.arrow.right")
+                            .frame(minHeight: 38)
+                    }.accessibilityIdentifier("account.signOut")
+                } else {
+                    row("Sign in", "تسجيل الدخول", "person", "sign-in/")
+                    row("Register", "إنشاء حساب", "person.badge.plus", "register/")
+                }
             }
             Section {
                 DisclosureGroup {
@@ -272,15 +347,23 @@ private struct AccountLinks: View {
                 .accessibilityIdentifier("account.privacy")
                 row("Terms and conditions", "الشروط والأحكام", "doc.text", "https://elements.com.qa/terms/")
             }
-            Section {
-                row("Delete account", "حذف الحساب", "trash", "api/mobile/v1/account-deletion", destructive: true)
-            } footer: {
-                Text(arabic
-                     ? "أدخل الرمز المرسل إلى بريدك الإلكتروني وأكّد الحذف. سيُحذف حسابك نهائيًا على الفور إلا إذا كان لديك رصيد في المحفظة أو تذاكر أو حجوزات نشطة أو دفعات أو مبالغ مستردة معلّقة. في هذه الحالة يبقى حسابك نشطًا حتى يراجع فريقنا طلبك."
-                     : "Enter the code sent to your email and confirm permanent deletion. Deletion is immediate unless you have wallet credit, active tickets or bookings, or a pending payment or refund. Your account stays active during staff review.")
-                    .fixedSize(horizontal: false, vertical: true)
+            if session.signedIn {
+                Section {
+                    row("Delete account", "حذف الحساب", "trash", "api/mobile/v1/account-deletion", destructive: true)
+                } footer: {
+                    Text(arabic
+                         ? "أدخل الرمز المرسل إلى بريدك الإلكتروني وأكّد الحذف. سيُحذف حسابك نهائيًا على الفور إلا إذا كان لديك رصيد في المحفظة أو تذاكر أو حجوزات نشطة أو دفعات أو مبالغ مستردة معلّقة. في هذه الحالة يبقى حسابك نشطًا حتى يراجع فريقنا طلبك."
+                         : "Enter the code sent to your email and confirm permanent deletion. Deletion is immediate unless you have wallet credit, active tickets or bookings, or a pending payment or refund. Your account stays active during staff review.")
+                        .fixedSize(horizontal: false, vertical: true)
+                }
             }
         }
+        .alert(arabic ? "تعذّر تسجيل الخروج" : "Couldn't sign out", isPresented: $logoutFailed) {
+            Button(arabic ? "حسنًا" : "OK", role: .cancel) {}
+        } message: {
+            Text(arabic ? "تحقق من الاتصال وحاول مجددًا." : "Check your connection and try again.")
+        }
+        .task { await session.refresh() }
         .scrollContentBackground(.hidden)
         .scrollDismissesKeyboard(.interactively)
         .onDisappear { invitation = "" }

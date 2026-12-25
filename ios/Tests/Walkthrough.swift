@@ -27,6 +27,9 @@ final class Walkthrough: XCTestCase {
         _ = app.buttons["Save event"].firstMatch.waitForExistence(timeout: 8)
         capture("01-Catalog")
         account.tap()
+        XCTAssertTrue(app.buttons["Register"].firstMatch.waitForExistence(timeout: 6))
+        XCTAssertFalse(app.buttons["My wallet"].firstMatch.exists)
+        XCTAssertFalse(app.buttons["Delete account"].firstMatch.exists)
         capture("02-Guest")
         XCTAssertFalse(app.buttons["account.menu"].exists)
         app.buttons["My tickets"].firstMatch.tap()
@@ -46,6 +49,7 @@ final class Walkthrough: XCTestCase {
         XCTAssertTrue(account.waitForExistence(timeout: 6))
         account.tap()
         app.buttons["العربية"].firstMatch.tap()
+        XCTAssertTrue(app.buttons["إنشاء حساب"].firstMatch.waitForExistence(timeout: 6))
         capture("06-Arabic")
     }
 }

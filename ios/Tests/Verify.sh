@@ -14,8 +14,8 @@ devices=json.load(sys.stdin)["devices"]
 print(next(d["udid"] for k in sorted(devices,reverse=True) if ".iOS-" in k for d in devices[k] if d["name"] in ["iPhone 17","iPhone 16","iPhone 16e","iPhone 15","iPhone 17 Pro","iPhone 16 Pro"]))')
 xcrun simctl list devices available | grep "$device" | tee "$output/model.txt"
 xcrun simctl boot "$device" || xcrun simctl bootstatus "$device" -b
-for file in LinkChecks CatalogChecks; do
-  xcrun swiftc ElementsCustomer/LiveLinks.swift ElementsCustomer/Catalog.swift Tests/$file.swift -o "$tmp/$file"
+for file in LinkChecks CatalogChecks StateChecks CalendarChecks; do
+  xcrun swiftc ElementsCustomer/CalendarEvent.swift ElementsCustomer/CustomerState.swift ElementsCustomer/LiveLinks.swift ElementsCustomer/Catalog.swift Tests/$file.swift -o "$tmp/$file"
   "$tmp/$file" | tee -a "$output/checks.txt"
 done
 xcodebuild build -project ElementsCustomer.xcodeproj -scheme ElementsCustomer -configuration Release -destination 'generic/platform=iOS' -derivedDataPath "$tmp/Device" CODE_SIGNING_ALLOWED=NO -quiet
