@@ -50,7 +50,7 @@ private final class EventBrowser: NSObject, ObservableObject, WKNavigationDelega
         self.arabic = arabic
         recovery = BrowserRecovery(initial: initial)
         let config = WKWebViewConfiguration()
-        config.websiteDataStore = WKHTTPCookieStore.customerData
+        config.websiteDataStore = .default()
         config.allowsInlineMediaPlayback = true
         config.applicationNameForUserAgent = "ElementsCustomer/1.0.1"
         let bridge = CartMessage()
@@ -478,6 +478,8 @@ struct WebScreen: View {
             if browser.pageRevision > 0 { await session.refresh() }
         }
         .modifier(PrivacyCover(enabled: true))
+        .onAppear { session.observeWebsite(true) }
+        .onDisappear { session.observeWebsite(false) }
         .onChange(of: phase, initial: true) { _, value in
             browser.sceneChanged(active: value == .active)
             if value == .active { Task { await session.refresh() } }

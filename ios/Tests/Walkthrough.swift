@@ -40,6 +40,7 @@ final class Walkthrough: XCTestCase {
         let app = XCUIApplication()
         app.launchArguments = ["-AppleLanguages", "(en)", "-elements.arabic", "NO"]
         app.launch()
+        defer { app.terminate() }
         let account = app.buttons["Account"].firstMatch
         XCTAssertTrue(account.waitForExistence(timeout: 12))
         _ = app.buttons["Save event"].firstMatch.waitForExistence(timeout: 8)
@@ -56,6 +57,19 @@ final class Walkthrough: XCTestCase {
         resume(app)
         XCTAssertTrue(signIn.waitForExistence(timeout: 16))
         capture("03-Tickets-resumed")
+    }
+
+    func testSignInResumeAndLanguages() {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchArguments = ["-AppleLanguages", "(en)", "-elements.arabic", "NO"]
+        app.launch()
+        defer { app.terminate() }
+        let account = app.buttons["Account"].firstMatch
+        XCTAssertTrue(account.waitForExistence(timeout: 12))
+        account.tap()
+        let signIn = app.buttons["Sign in"].firstMatch
+        XCTAssertTrue(signIn.waitForExistence(timeout: 8))
         signIn.tap()
         _ = app.webViews.firstMatch.waitForExistence(timeout: 10)
         Thread.sleep(forTimeInterval: 4)
@@ -68,7 +82,7 @@ final class Walkthrough: XCTestCase {
         capture("15-Web-later")
         continueAfterFailure = false
         XCTAssertTrue(app.webViews.firstMatch.exists)
-        let cookies = app.buttons["Essential only"].firstMatch
+        let cookies = app.webViews.buttons["Essential only"].firstMatch
         if cookies.exists && cookies.isHittable { cookies.tap() }
         let email = app.webViews.textFields.firstMatch
         XCTAssertTrue(email.waitForExistence(timeout: 6) && email.isHittable)
@@ -99,6 +113,7 @@ final class Walkthrough: XCTestCase {
         let app = XCUIApplication()
         app.launchArguments = ["-AppleLanguages", "(en)", "-elements.arabic", "NO", "-TestMember"]
         app.launch()
+        defer { app.terminate() }
         let account = app.buttons["Account"].firstMatch
         XCTAssertTrue(account.waitForExistence(timeout: 10))
         account.tap()
@@ -131,6 +146,7 @@ final class Walkthrough: XCTestCase {
         let app = XCUIApplication()
         app.launchArguments = ["-AppleLanguages", "(en)", "-elements.arabic", "NO"]
         app.launch()
+        defer { app.terminate() }
         let event = app.buttons["event.details"].firstMatch
         guard event.waitForExistence(timeout: 22) else {
             capture("Catalog-unavailable")
@@ -155,5 +171,7 @@ final class Walkthrough: XCTestCase {
         if discard.waitForExistence(timeout: 2) { discard.tap() }
         XCTAssertTrue(add.waitForExistence(timeout: 8))
         XCTAssertFalse(app.staticTexts["You already added this event"].exists)
+        app.buttons["Close"].firstMatch.tap()
+        XCTAssertTrue(event.waitForExistence(timeout: 10))
     }
 }

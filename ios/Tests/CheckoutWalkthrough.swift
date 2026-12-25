@@ -6,6 +6,7 @@ extension Walkthrough {
         let app = XCUIApplication()
         app.launchArguments = ["-AppleLanguages", "(en)", "-elements.arabic", "NO", "-TestMember", "-TestCheckout"]
         app.launch()
+        defer { app.terminate() }
         let cart = app.buttons["customer.cart"].firstMatch
         XCTAssertTrue(cart.waitForExistence(timeout: 10))
         cart.tap()
