@@ -7,6 +7,22 @@ import FoundationNetworking
 struct AuthChecks {
     static func main() throws {
         let handle = String(repeating: "ab", count: 32)
+        let nonce = String(repeating: "ef", count: 32)
+        precondition(AppleStart(handle: handle, nonce: nonce, expires_in: 600).valid)
+        precondition(!AppleStart(handle: handle, nonce: handle, expires_in: 30).valid)
+        precondition(!AppleStart(handle: handle, nonce: nonce, expires_in: 601).valid)
+        precondition(!AppleStart(handle: handle, nonce: "invalid", expires_in: 10).valid)
+        precondition(AppleStart.accepts(state: handle, expected: handle, identity: "proof", code: "once"))
+        precondition(!AppleStart.accepts(state: nil, expected: handle, identity: "proof", code: "once"))
+        precondition(!AppleStart.accepts(state: nonce, expected: handle, identity: "proof", code: "once"))
+        precondition(!AppleStart.accepts(state: handle, expected: handle, identity: nil, code: "once"))
+        precondition(!AppleStart.accepts(state: handle, expected: handle, identity: "proof", code: ""))
+        precondition(SignInProvider.apple.api == "https://elements.com.qa/events/api/mobile/v1/apple/")
+        for path in ["sign-in/", "register/"] { precondition(SignInProvider.loginPage(LiveLinks.page(path))) }
+        for path in ["cart/", "payment-return/", "profile/", "register/other"] {
+            precondition(!SignInProvider.loginPage(LiveLinks.page(path)))
+        }
+        precondition(!SignInProvider.loginPage(URL(string: "https://example.org/events/sign-in/")!))
         let start = GoogleContract.api + "begin?handle=" + handle
         func initial(_ url: String, _ duration: Int = 600) -> URL? {
             GoogleContract.Start(handle: handle, start_url: url, expires_in: duration).destination
@@ -59,6 +75,6 @@ struct AuthChecks {
         precondition(!GoogleContract.canInstall(over: previous, replacing: nil))
         precondition(!GoogleContract.canInstall(over: newer, replacing: handle))
         precondition(!GoogleContract.canInstall(over: previous + newer, replacing: handle))
-        print("OAuth start, strict callback, verified role, protected cookie and stale-session checks passed.")
+        print("Apple challenge and state, Google OAuth start, strict callback, verified role, protected cookie and stale-session checks passed.")
     }
 }

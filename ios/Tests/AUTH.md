@@ -1,8 +1,18 @@
-# Elements Events · Google sign-in verification
+# Elements Events · Sign in with Google and Apple
 
-**Release status** — Email sign-in and registration remain available. Google appears in Debug for verification. It stays hidden in Release until the publisher provides and verifies an equivalent sign-in service under [Apple App Review Guideline 4.8](https://developer.apple.com/app-store/review/guidelines/#login-services). The current enrollment form collects additional profile details and has no verified private email option. No entitlement, identifier, provider settings or merchant configuration changed.
+The Release and Debug candidates show both options on the signed-out Account, Sign in and Register screens. Account shortcuts open the normal sign-in screen and request a single provider authorization once WebKit is attached. No sign-in sheet opens just by viewing a page.
 
-## How the app signs in
+**Do not submit before verification.** Shiptavio must enable Sign in with Apple on the existing App ID and refresh profiles. A re-signed BrowserStack installation can lack this entitlement. Use a signed physical device for approval. The private Apple backend requires separate installation and secure configuration. When unavailable the app must show a localized error and leave password sign-in accessible.
+
+## Apple
+
+1. Begin a short-lived session at the fixed Apple start endpoint using a new verifier challenge. Pass the server nonce unchanged and the handle as state to the native Apple authorization controller. Request only name and email.
+2. Require the exact active controller and returned state. Send the identity token and authorization code once to the Elements finish endpoint with the handle and verifier. Apple credentials are never stored in preferences or given to web content.
+3. The server must verify the exchange, nonce, audience, expiry and account identity. Never merge identities by email. Allow a private relay address. The first authorization can supply a name for editable prefill. A profile continuation only uses its handle, verifier and form fields.
+4. Review the separate Elements profile requirements against guideline 4.8 before release. The current account creation form asks for personal details beyond name and email. Do not fabricate values. Confirm any additional data is genuinely required and defer collection where necessary.
+5. Test first sign-in, repeat sign-in, cancellation, hidden email delivery, conflicting accounts, denial, expired proof, revocation, sign-out and deletion. Confirm both providers preserve an existing guest cart once and never override a new competing login.
+
+## Google
 
 1. On a signed-out Elements sign-in or registration page, the native button generates a fresh 256-bit verifier. The app posts only its SHA-256 digest to the existing `/events/api/mobile/v1/google/start` endpoint. It accepts only the expected HTTPS begin URL, handle and lifetime.
 2. [ASWebAuthenticationSession](https://developer.apple.com/documentation/authenticationservices/aswebauthenticationsession) opens the Elements handoff. Elements handles Google authorization, PKCE, browser binding, state and nonce. The WKWebView cannot navigate to the provider. The browser's **Back to Elements** link returns to the active system session through `elements-experience://google-return`. No app-wide callback handler is needed. The callback conveys no identity or payment result.
@@ -20,4 +30,3 @@
 1. On both Simulator and iPhone, start with a signed-out English or Arabic profile. Confirm that dismissing the system browser and denying consent leave the app signed out. Repeat after switching apps. Confirm password sign-in still works.
 2. On an authorized test environment, verify linked and new customers, an existing unlinked email, a rejected profile followed by a corrected submission, and an expired attempt. Verify the native menu, website profile and tickets agree after sign-in and sign-out. Confirm a guest cart survives a round trip exactly once. Sign out on another device during the test and check how the revoked cookie is handled.
 3. Validate an equally prominent privacy-preserving alternative. For Sign in with Apple, Shiptavio must enable the capability for the existing app, refresh signing profiles and configure the account integration. Implement and test server-side identity verification, private email relay, safe account linking and token revocation on deletion. See [Apple configuration](https://developer.apple.com/documentation/signinwithapple/configuring-your-environment-for-sign-in-with-apple) and [Google OAuth policies](https://developers.google.com/identity/protocols/oauth2/policies).
-4. Only after the equivalent option is present and verified may a candidate use `ELEMENTS_LOGIN_4_8_VERIFIED` in its compilation conditions. Run the complete login suite again on that Release candidate. The flag alone provides no compliance assurance.

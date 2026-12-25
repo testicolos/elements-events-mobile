@@ -1,8 +1,8 @@
 # Elements Events for iPhone
 
-**Release candidate 1.0.1 (6) · Shiptavio · Hold for verification**
+**Release candidate 1.0.1 (7) · Shiptavio · Hold for verification**
 
-This is an update to the existing Elements Events iPhone listing. Keep `com.shiptavio.elements`, the original signing organization and the shared `ElementsCustomer` scheme. The baseline in GitHub is 1.0.0 (3). Verify the last uploaded build in App Store Connect before signing. Increase both target configurations together if build 6 is already in use. Do not create a new listing or App ID.
+This is an update to the existing Elements Events iPhone listing. Keep `com.shiptavio.elements`, the original signing organization and the shared `ElementsCustomer` scheme. The baseline in GitHub is 1.0.0 (3). Verify the last uploaded build in App Store Connect before signing. Increase both target configurations together if build 7 is already in use. Do not create a new listing or App ID.
 
 ## Build on a Mac
 
@@ -42,7 +42,7 @@ The ordinary build includes these in-app notifications. The separate push integr
 
 - Verify the matching server release and no-retry rules with isolated fixtures and obtain separate approval for any payment-service deployment. Recheck Safari and Android against staging before any server rollout. Keep production keys, callback endpoints and merchant settings unchanged.
 - Test the original iPhone symptom on a signed installation. Include several background cycles, a lock and unlock, switching apps during checkout and a long suspend. Confirm the selected event, typed fields, signed session, tickets and cart recover. For a terminated WebKit process, verify GET-only recovery, with no repeated money movement.
-- Verify Google and an equivalent privacy-preserving sign-in option under [Apple guideline 4.8](https://developer.apple.com/app-store/review/guidelines/#login-services). The Google flow is available in Debug. It stays hidden in Release until the alternative is implemented and verified. Read `ios/Tests/AUTH.md`. Never enable a build flag solely to expose the button.
+- Verify Google and an equivalent privacy-preserving sign-in option under [Apple guideline 4.8](https://developer.apple.com/app-store/review/guidelines/#login-services). Both Google and Apple appear in the signed-out interface in Release and Debug. Before distribution, enable Sign in with Apple for the existing App ID, renew the profile and verify the signed entitlement. Both the ordinary sign-in entitlement and the optional combined push entitlement include the Default Apple sign-in capability. Review the staged Apple backend, name and email privacy, relay, enrollment rules and revocation before enabling it. Verify both providers with a controlled account on the signed phone. Read ios/Tests/AUTH.md. No provider credentials belong in the app.
 - Use offline fixtures for payment tests. The ordinary project points at production. Do not use it to create test orders on production. Complete successful, declined, cancelled, expired, lost-network and late-return cases, including blocked retries, no automatic add-back after failure and duplicate webhook delivery. Check the expected order, inventory, wallet and one ticket issuance before approval.
 - Check profile, language, consent, privacy, account deletion access, table links, tickets and calendar on supported iPhones. Verify iOS 17 and current releases, larger text, landscape and a compact phone. Do not transfer funds, delete real accounts or submit real charges in QA.
 

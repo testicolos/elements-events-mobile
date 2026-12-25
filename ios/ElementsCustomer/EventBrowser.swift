@@ -734,11 +734,14 @@ struct WebScreen: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.scenePhase) private var phase
     @StateObject private var browser: EventBrowser
+    @State private var authenticating = false
+    @State private var initialChoice: SignInProvider?
     @ObservedObject var session: CustomerSession
     let arabic: Bool
     let showEvents: () -> Void
 
-    init(initial: URL, arabic: Bool, session: CustomerSession, showEvents: @escaping () -> Void) {
+    init(initial: URL, arabic: Bool, session: CustomerSession, choice: SignInProvider? = nil, showEvents: @escaping () -> Void) {
+        _initialChoice = State(initialValue: choice)
         _browser = StateObject(wrappedValue: EventBrowser(initial: initial, arabic: arabic, session: session))
         self.session = session
         self.arabic = arabic
@@ -774,10 +777,10 @@ struct WebScreen: View {
                     showEvents()
                     dismiss()
                 }.disabled(browser.busy || browser.waitingForResult)
-            }.tint(.white).padding(.horizontal, 6)
+            }.tint(.white).padding(.horizontal, 6).disabled(authenticating)
             Divider()
-            if !browser.waitingForResult && !browser.busy && !browser.failed && !session.signedIn {
-                AuthOptions(browser: browser.view, arabic: arabic, didSignIn: { resumeCart in
+            if !browser.waitingForResult && !browser.busy && !browser.failed && (!session.signedIn || authenticating) {
+                AuthOptions(browser: browser.view, arabic: arabic, authenticating: $authenticating, initialChoice: $initialChoice, didSignIn: { resumeCart in
                     browser.didAuthenticate(resumeCart: resumeCart)
                     Task { await session.refresh() }
                 }).id(browser.pageRevision)
@@ -793,8 +796,8 @@ struct WebScreen: View {
                 }
             } else {
                 WebContent(view: browser.view).frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .accessibilityHidden(browser.waitingForResult)
-                    .allowsHitTesting(!browser.waitingForResult)
+                    .accessibilityHidden(browser.waitingForResult || authenticating)
+                    .allowsHitTesting(!browser.waitingForResult && !authenticating)
                     .overlay {
                         if browser.waitingForResult {
                             ZStack {

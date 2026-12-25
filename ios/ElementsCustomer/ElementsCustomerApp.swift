@@ -36,6 +36,7 @@ private enum SectionTab: Int, CaseIterable {
 private struct Destination: Identifiable {
     let id = UUID()
     let url: URL
+    var signIn: SignInProvider? = nil
 }
 
 // SwiftUI can report .inactive while a system sheet is in front. Cover
@@ -217,7 +218,11 @@ private struct CustomerHome: View {
                 case .tickets:
                     TicketsView(arabic: arabic, visible: web == nil, onOpen: open).id(ticketsRevision)
                 case .account:
-                    AccountLinks(session: session, arabic: arabic, open: open) {
+                    AccountLinks(session: session, arabic: arabic, open: open, choose: { provider in
+                        guard web == nil, !session.signedIn, !session.signingOut else { return }
+                        let url = LiveLinks.localized(LiveLinks.page("sign-in/"), arabic: arabic)
+                        web = Destination(url: url, signIn: provider)
+                    }) {
                         ticketsRevision = UUID()
                         tab = .events
                     }
@@ -291,7 +296,7 @@ private struct CustomerHome: View {
         .fullScreenCover(item: $web, onDismiss: {
             ticketsRevision = UUID()
         }) { destination in
-            WebScreen(initial: destination.url, arabic: arabic, session: session) { tab = .events }
+            WebScreen(initial: destination.url, arabic: arabic, session: session, choice: destination.signIn) { tab = .events }
         }
         .modifier(PrivacyCover(enabled: tab == .tickets || tab == .account))
         .onChange(of: session.signedIn) { ticketsRevision = UUID() }
@@ -315,6 +320,7 @@ private struct AccountLinks: View {
     @ObservedObject var session: CustomerSession
     let arabic: Bool
     let open: (URL) -> Void
+    let choose: (SignInProvider) -> Void
     let didSignOut: () -> Void
     @State private var logoutFailed = false
     @State private var showingPrivacy = false
@@ -356,6 +362,13 @@ private struct AccountLinks: View {
                 } else {
                     row("Sign in", "تسجيل الدخول", "person", "sign-in/")
                     row("Register", "إنشاء حساب", "person.badge.plus", "register/")
+                }
+            }
+            if !session.signedIn {
+                Section {
+                    SignInChoices(arabic: arabic, choose: choose)
+                        .listRowInsets(EdgeInsets(top: 0, leading: 0, bottom: 0, trailing: 0))
+                        .listRowBackground(Color.clear)
                 }
             }
             if session.signedIn && BoothPush.configured && (session.booths.pushAvailable || boothPush.enabled) {
@@ -491,6 +504,7 @@ private struct PhonePrivacyNotice: View {
             ("الحساب والتذاكر", "إنشاء الحساب مخصّص للبالغين من سن ١٨ عامًا. تبقى شروط حضور كل فعالية مستقلة. نستخدم الاسم والبريد الإلكتروني والهاتف ومعرّف الحساب وبصمة كلمة المرور للتحقّق من الحساب وإصدار التذاكر واستعادة الدخول. صورة الملف الشخصي اختيارية. نسجّل اختيارات الحجز والأسعار والخصومات والموافقة على الشروط ورموز التذاكر والدخول وطلبات الدعم والاسترداد. قد نحتاج إلى اسم حساب إنستغرام عام لمراجعة حجز خاص أو إلى رقم اللوحة ودولة التسجيل لموقف سيارة."),
             ("من يعالج بياناتك", "يستخدم الموظفون ومنظّمو الفعاليات المخوّلون المعلومات اللازمة للحجز والدخول والمواقف وتسوية الطلبات، وقد يستخدمون تقارير وقوائم دخول مؤقتة دون اتصال. يقدّم مزوّدو الاستضافة والبريد الإلكتروني خدمات التخزين وإرسال الرسائل. قد تعالج هذه الجهات معلومات خارج قطر. لا يطلب التطبيق موقعك الجغرافي. قد تتلقّى خرائط جوجل أو أوبن ستريت ماب عنوان الإنترنت ومنطقة الفعالية عند عرض الخريطة."),
             ("الدفع", "نرسل إلى سكيب كاش اسمك وبريدك وهاتفك والمبلغ ومرجع العملية لإتمام الدفع. تُدخل معلومات الدفع في صفحة مزوّد الخدمة. نتلقّى المراجع وحالة الدفع والاسترداد وقد نتلقّى سبب رفض العملية. تخضع سجلات مزوّد الدفع لسياسة الخصوصية الخاصة به."),
+            ("خيارات تسجيل الدخول", "تتحقق Apple وجوجل من هويتك خارج صفحة الحجز. تستخدم إليمنتس معرّف الخدمة والبريد المؤكد للوصول إلى حسابك. يمكنك إخفاء بريدك الشخصي لدى Apple أو الاستمرار بالبريد وكلمة المرور."),
             ("إشعارات الحجز", "عند تفعيل إشعارات طلبات الحجز، تستخدم إليمنتس رمز الإشعارات على هذا الجهاز واللغة لإرسال تنبيه خاص عبر آبل خلال جلسة الدخول الحالية. افتح التطبيق للاطلاع على القرار. يمكنك إيقاف الإشعارات من الحساب أو إعدادات آيفون."),
             ("ملفات الارتباط والخيارات", "تحمي الملفات الضرورية النماذج وتحفظ تسجيل الدخول حتى ١٢ ساعة وسلّة الزائر حتى ساعة ولغة صفحات الحجز حتى سنة. يمكنك قبول التحليلات الاختيارية أو رفضها وتغيير اختيارك من إعدادات ملفات تعريف الارتباط في صفحات الحجز. نحفظ الاختيار لمدة ١٨٠ يومًا. عند الموافقة نستخدم معرّف زائر لمدة ٣٠ يومًا ومصدر الزيارة لمدة ٣٠ دقيقة وإحالة لمدة ٢٤ ساعة. قد نربط مشاهدات الفعاليات بإتمام الطلب ونحتفظ بنسبة الإحالة إلى الطلب المدفوع. يمكنك الحجز دون هذه التحليلات. لا نستخدم بيانات الحجز لإرسال إعلانات دون موافقة منفصلة يمكنك سحبها."),
             ("مدة الاحتفاظ", "نحتفظ بملفك وصورتك أثناء استخدام الحساب. بعد ٢٤ شهرًا من الخمول نمنحك ٣٠ يومًا لتسجيل الدخول قبل إغلاق الحساب، ونؤجّل الإغلاق للطلبات القائمة. تبقى التذاكر السابقة في سجلك حتى ١٢ شهرًا بعد الفعالية. نحذف تفاصيل الدخول المرتبطة بك خلال ٩٠ يومًا، وقوائم الدخول المؤقتة خلال ٤٨ ساعة من مطابقة السجلات. نحذف تفاصيل المركبة وإنستغرام خلال سبعة أيام من الفعالية أو الرفض أو الإلغاء."),
@@ -503,6 +517,7 @@ private struct PhonePrivacyNotice: View {
             ("Accounts and tickets", "Registration is for adults aged 18 or older. Each event has its own entry rules. We use your name, email, phone, account ID and a password hash to verify your account, issue tickets and restore access. A profile photo is optional. We record booking choices, prices, discounts, acceptance of terms, ticket codes, entries and support or refund requests. We may need a public Instagram username to review a special reservation or a plate number and country of registration for parking."),
             ("Who handles your data", "Authorized staff and event hosts use the details needed for bookings, parking, entry and customer service. They may use restricted reports and temporary offline entry lists. Hosting and email providers store data and deliver messages. Providers may process information outside Qatar. The app does not request your GPS location. Google Maps or OpenStreetMap may receive your IP address and the venue area when a map loads."),
             ("Payments", "We send your name, email, phone, amount and transaction reference to SkipCash. You enter payment details on the provider’s checkout page. We receive transaction references, payment and refund status and sometimes a reason for a decline. SkipCash handles its records under its own privacy policy."),
+            ("Optional sign-in", "Apple and Google verify your identity outside the booking page. Elements uses a provider identifier and verified email to find your account. Apple can keep your personal email private. You can continue using email and password instead."),
             ("Booth notifications", "When you turn on booth alerts, Elements uses this iPhone’s notification token and language to send a private update through Apple during your current sign-in. Open the app to see the decision. Turn alerts off in Account or in iPhone Settings."),
             ("Cookies and choices", "Essential cookies protect forms, keep you signed in for up to 12 hours and remember a guest cart for up to one hour and booking language for up to a year. Accept or decline optional analytics and change your choice in Cookie settings on booking pages. We remember the choice for 180 days. With permission, a visitor ID lasts up to 30 days, a traffic source cookie 30 minutes and a referral cookie 24 hours. We may connect event views to checkout and keep a referral credit with a paid order. You can book without analytics. Promotional messages require separate consent, which you can withdraw."),
             ("How long we keep data", "We keep your profile and photo while you use the account. After 24 months of inactivity, we give you 30 days to sign in before closure. Open bookings and payments pause closure. Ticket history is available for up to 12 months after an event. We remove identifiable entry logs within 90 days and dispose of temporary registers within 48 hours after reconciliation. We clear parking and Instagram details within seven days of the event, cancellation or rejection."),

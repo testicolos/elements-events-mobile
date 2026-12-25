@@ -130,8 +130,8 @@ replace('        view.load(URLRequest(url: url,', '''        if fixture { render
         view.load(URLRequest(url: url,''')
 replace('        guard let url = action.request.url else { decisionHandler(.cancel); return }', r'''        guard var url = action.request.url else { decisionHandler(.cancel); return }
         if fixture {
-            if let page = inlinePage, action.navigationType == .other, action.request.httpMethod == "GET",
-               url == page || url.absoluteString == "about:blank" {
+            if let page = inlinePage, action.navigationType == .other,
+               url.absoluteString == page.absoluteString || url.absoluteString == "about:blank" {
                 inlinePage = nil
                 decisionHandler(.allow) // WKWebView.loadHTMLString, no URLRequest
                 return
@@ -151,7 +151,19 @@ replace('        guard let url = action.request.url else { decisionHandler(.canc
             // always uses the non-network test scheme and is cancelled.
             url = fixturePaymentURL
         }''')
-replace('        guard response.isForMainFrame else', '''        if fixture { decisionHandler(response.response is HTTPURLResponse ? .cancel : .allow); return }
+replace('        guard response.isForMainFrame else', '''        if fixture {
+            // WebKit can wrap loadHTMLString(baseURL: https) in an HTTP
+            // response. Restrict the synthetic document by type and URL.
+            // The action delegate above rejects external navigation.
+            guard let page = response.response.url, response.canShowMIMEType,
+                  response.response.mimeType == "text/html",
+                  LiveLinks.isCustomerPage(page) || page.absoluteString == "about:blank" else {
+                decisionHandler(.cancel)
+                return
+            }
+            decisionHandler(.allow)
+            return
+        }
         guard response.isForMainFrame else''')
 # Exercise the real isolated browser and callback policy. A different ID
 # and a forged success flag must never select the attempt or the result.
