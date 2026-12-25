@@ -1,0 +1,40 @@
+#!/bin/bash
+set -euo pipefail
+mkdir -p Evidence
+output="$PWD/Evidence"
+tmp="${RUNNER_TEMP:-$(mktemp -d)}"
+if [[ -n "${GITHUB_ACTIONS:-}" ]]; then
+  xc=$(ls -d /Applications/Xcode_26*.app | grep -v -Ei 'beta|candidate' | sort -V | tail -1)
+  export DEVELOPER_DIR="$xc/Contents/Developer"
+fi
+xcodebuild -version | tee "$output/xcode.txt"
+plutil -lint ElementsCustomer.xcodeproj/project.pbxproj
+device=$(xcrun simctl list devices available -j | python3 -c 'import json,sys
+devices=json.load(sys.stdin)["devices"]
+print(next(d["udid"] for k in sorted(devices,reverse=True) if ".iOS-" in k for d in devices[k] if d["name"] in ["iPhone 17","iPhone 16","iPhone 16e","iPhone 15","iPhone 17 Pro","iPhone 16 Pro"]))')
+xcrun simctl list devices available | grep "$device" | tee "$output/model.txt"
+xcrun simctl boot "$device" || xcrun simctl bootstatus "$device" -b
+for file in LinkChecks CatalogChecks; do
+  xcrun swiftc ElementsCustomer/LiveLinks.swift ElementsCustomer/Catalog.swift Tests/$file.swift -o "$tmp/$file"
+  "$tmp/$file" | tee -a "$output/checks.txt"
+done
+xcodebuild build -project ElementsCustomer.xcodeproj -scheme ElementsCustomer -configuration Release -destination 'generic/platform=iOS' -derivedDataPath "$tmp/Device" CODE_SIGNING_ALLOWED=NO -quiet
+release="$tmp/Device/Build/Products/Release-iphoneos/ElementsCustomer.app"
+ditto -c -k --keepParent "$release" "$output/Unsigned-iPhoneOS.zip"
+plutil -p "$release/Info.plist" | grep -E 'CFBundle(Identifier|ShortVersionString|Version)' | tee "$output/release.txt"
+# Add UI target only in a disposable folder.
+cp -R "$PWD/ElementsCustomer.xcodeproj" "$tmp/ElementsCustomer.xcodeproj"
+cp -R ElementsCustomer Tests "$tmp/"
+cd "$tmp"
+ruby -rxcodeproj -e 'puts Xcodeproj::VERSION' || gem install xcodeproj --user-install -v 1.27.0 --no-document
+ruby Tests/AddUITests.rb
+project=(-project ElementsCustomer.xcodeproj -scheme CaptureElements -configuration Debug -destination "id=$device" -derivedDataPath "$tmp/UICheck" -parallel-testing-enabled NO)
+xcodebuild build-for-testing "${project[@]}" -quiet
+xcrun simctl bootstatus "$device" -b
+xcrun simctl status_bar "$device" override --time 9:41 --batteryState charged --batteryLevel 100 --wifiBars 3 --cellularBars 4 || true
+ditto -c -k --keepParent "$tmp/UICheck/Build/Products/Debug-iphonesimulator/ElementsCustomer.app" "$output/Simulator.zip"
+status=0
+xcodebuild test-without-building "${project[@]}" -resultBundlePath "$tmp/Walkthrough.xcresult" -quiet || status=$?
+xcrun xcresulttool get test-results summary --path "$tmp/Walkthrough.xcresult" > "$output/results.json"
+xcrun xcresulttool export attachments --path "$tmp/Walkthrough.xcresult" --output-path "$output/Screens"
+exit "$status"
