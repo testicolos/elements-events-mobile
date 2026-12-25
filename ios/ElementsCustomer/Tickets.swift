@@ -2,6 +2,51 @@ import SwiftUI
 import WebKit
 import CoreImage.CIFilterBuiltins
 
+// A stopped WebKit network process must not leave tickets spinning or the
+// whole app disabled during sign out. Missing responses are not empty jars.
+// A late completion after a timeout is ignored on the same actor.
+@MainActor
+private final class CookieOperation<Value> {
+    private var continuation: CheckedContinuation<Value, Error>?
+
+    func run(_ start: (@escaping (Value) -> Void) -> Void) async throws -> Value {
+        try await withCheckedThrowingContinuation { done in
+            continuation = done
+            let deadline = Task {
+                try? await Task.sleep(for: .seconds(6))
+                if !Task.isCancelled { self.finish(.failure(TicketProblem.unavailable)) }
+            }
+            start { value in
+                deadline.cancel()
+                self.finish(.success(value))
+            }
+        }
+    }
+
+    private func finish(_ result: Result<Value, Error>) {
+        let done = continuation
+        continuation = nil
+        done?.resume(with: result)
+    }
+}
+
+// WebKit's completion handlers are optional. Explicitly wait for the store's
+// callback rather than returning as soon as a write or deletion is queued.
+extension WKHTTPCookieStore {
+    // Keep a single owner for the observed cookie store, even before the first
+    // booking page opens and while a web sheet is being dismissed.
+    @MainActor static let customerData = WKWebsiteDataStore.default()
+    @MainActor static let customer = customerData.httpCookieStore
+
+    @MainActor func elementsCookies() async throws -> [HTTPCookie] {
+        try await CookieOperation<[HTTPCookie]>().run { reply in getAllCookies { reply($0) } }
+    }
+
+    @MainActor func installElementsCookie(_ cookie: HTTPCookie) async throws {
+        try await CookieOperation<Void>().run { reply in setCookie(cookie) { reply(()) } }
+    }
+}
+
 private struct MemberTicket: Decodable, Identifiable {
     let id: Int
     let title, name, date, venue, status: String
@@ -50,20 +95,91 @@ private enum TicketProblem: Error {
 }
 
 @MainActor
-final class CustomerSession: ObservableObject {
+final class CustomerSession: NSObject, ObservableObject, WKHTTPCookieStoreObserver {
     @Published private(set) var signedIn = false
     @Published private(set) var signingOut = false
+    @Published private(set) var cartCount = 0
+    private var revision = 0
+    private var cartRevision = 0
+    private var verifiedSession: String?
+    private var observerTask: Task<Void, Never>?
+    // Start WebKit's networking process for a cold launch into native
+    // tickets. Never navigate, fetch a page or send a cookie here.
+    private var bootstrap: WKWebView?
+
+    override init() {
+        super.init()
+        let config = WKWebViewConfiguration()
+        config.websiteDataStore = WKHTTPCookieStore.customerData
+        bootstrap = WKWebView(frame: .zero, configuration: config)
+        WKHTTPCookieStore.customer.add(self)
+        WKHTTPCookieStore.customer.getAllCookies { [weak self] _ in self?.bootstrap = nil }
+    }
+
+    nonisolated func cookiesDidChange(in cookieStore: WKHTTPCookieStore) {
+        Task { @MainActor [weak self] in
+            guard let self, !self.signingOut else { return }
+            self.observerTask?.cancel()
+            self.observerTask = Task { [weak self] in
+                try? await Task.sleep(for: .milliseconds(100))
+                if !Task.isCancelled { await self?.refresh() }
+            }
+        }
+    }
+
+    func observeCart(_ value: Int) {
+        guard !signingOut, (0...1_000_000).contains(value) else { return }
+        cartRevision &+= 1
+        cartCount = value
+    }
 
     func refresh() async {
-        let present = await TicketTransport.sessionCookie() != nil
-        if !Task.isCancelled && !signingOut { signedIn = present }
+        guard !signingOut else { return }
+        revision &+= 1
+        let current = revision
+        let badge = cartRevision
+        let cookie: HTTPCookie?
+        do { cookie = try await TicketTransport.sessionCookie() }
+        catch { return }
+        guard current == revision, !Task.isCancelled else { return }
+        if cookie?.value != verifiedSession {
+            signedIn = false
+            verifiedSession = nil
+        }
+        if let cookie {
+            do {
+                let count = try await TicketTransport.cartCount(cookie)
+                let latest = try await TicketTransport.sessionCookie()
+                guard current == revision, !Task.isCancelled, latest?.value == cookie.value else { return }
+                verifiedSession = cookie.value
+                signedIn = true
+                if let count, badge == cartRevision { cartCount = count }
+                return
+            } catch TicketProblem.signIn {
+                guard current == revision, !Task.isCancelled else { return }
+                signedIn = false
+                verifiedSession = nil
+            } catch {
+                // Network failure does not prove the account has logged out.
+                return
+            }
+        } else {
+            signedIn = false
+        }
+        let guestCount = try? await TicketTransport.guestCart()
+        guard current == revision, !Task.isCancelled, badge == cartRevision else { return }
+        if let guestCount { cartCount = guestCount }
     }
 
     func signOut() async throws {
         guard !signingOut else { throw TicketProblem.unavailable }
         signingOut = true
+        observerTask?.cancel()
+        revision &+= 1
         defer { signingOut = false }
         try await TicketTransport.signOut()
+        verifiedSession = nil
+        cartCount = 0
         signedIn = false
     }
 }
@@ -80,22 +196,53 @@ private final class TicketTransport: NSObject, URLSessionTaskDelegate {
     }
 
     @MainActor
-    private static func webCookies() async -> [HTTPCookie] {
-        let store = WKWebsiteDataStore.default().httpCookieStore
-        return await withCheckedContinuation { continuation in
-            store.getAllCookies { continuation.resume(returning: $0) }
-        }
+    private static func webCookies() async throws -> [HTTPCookie] {
+        try await WKHTTPCookieStore.customer.elementsCookies()
     }
 
     @MainActor
-    static func sessionCookie() async -> HTTPCookie? {
-        let cookies = await webCookies()
-        return cookies.first(where: {
-            $0.name == "ee_ticketing_session" && $0.domain == "elements.com.qa"
+    static func sessionCookie(named name: String = "ee_ticketing_session") async throws -> HTTPCookie? {
+        let cookies = try await webCookies()
+        return cookies.sorted { $0.path.count > $1.path.count }.first(where: {
+            $0.name == name && ["elements.com.qa", ".elements.com.qa"].contains($0.domain.lowercased())
                 && ["/events/", "/events", "/"].contains($0.path) && $0.isSecure && $0.isHTTPOnly
                 && ($0.expiresDate ?? .distantFuture) > Date()
                 && $0.value.range(of: #"\A[a-f0-9]{64}\z"#, options: .regularExpression) != nil
         })
+    }
+
+    private struct AccountResponse: Decodable {
+        struct Account: Decodable { let role: String }
+        let account: Account
+    }
+
+    // /cart is authenticated and customer-only. If a cart quote cannot be
+    // computed (e.g. sold out), check the account independently.
+    @MainActor
+    static func cartCount(_ cookie: HTTPCookie) async throws -> Int? {
+        let cart = URLRequest(url: LiveLinks.page("api/mobile/v1/cart"), cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 12)
+        let (data, http) = try await send(cart, cookie: cookie)
+        if [401,403].contains(http.statusCode) { throw TicketProblem.signIn }
+        if http.statusCode == 200, let summary = try? JSONDecoder().decode(CartSummary.self, from: data) {
+            return summary.count
+        }
+        let account = URLRequest(url: LiveLinks.page("api/mobile/v1/account"), cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 12)
+        let (details, response) = try await send(account, cookie: cookie)
+        if [401,403].contains(response.statusCode) { throw TicketProblem.signIn }
+        guard response.statusCode == 200 else { throw TicketProblem.unavailable }
+        let role = try JSONDecoder().decode(AccountResponse.self, from: details).account.role
+        guard role == "customer" else { throw TicketProblem.signIn }
+        return nil
+    }
+
+    @MainActor
+    static func guestCart() async throws -> Int {
+        guard let cookie = try await sessionCookie(named: "ee_ticketing_guest_cart") else { return 0 }
+        let request = URLRequest(url: LiveLinks.root, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 12)
+        let (data, response) = try await send(request, cookie: cookie, mime: "text/html")
+        guard response.statusCode == 200, data.count <= 4_000_000,
+              let count = CartSummary.guestCount(in: String(decoding: data, as: UTF8.self)) else { throw TicketProblem.unavailable }
+        return count
     }
 
     private struct LogoutResponse: Decodable {
@@ -105,7 +252,7 @@ private final class TicketTransport: NSObject, URLSessionTaskDelegate {
 
     @MainActor
     static func signOut() async throws {
-        guard let cookie = await sessionCookie() else { return }
+        guard let cookie = try await sessionCookie() else { return }
         let url = LiveLinks.page("api/mobile/v1/logout")
         var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 15)
         request.httpMethod = "POST"
@@ -118,20 +265,23 @@ private final class TicketTransport: NSObject, URLSessionTaskDelegate {
 
         // The ephemeral request cannot apply the server's cookie expiry to WebKit.
         // Never erase a newer sign-in or the user's language and consent choices.
-        let store = WKWebsiteDataStore.default().httpCookieStore
-        let cookies = await webCookies()
+        let store = WKHTTPCookieStore.customer
+        // The server already revoked this session. A stalled local cleanup
+        // must not keep private views on screen or affect another identity.
+        guard let cookies = try? await webCookies() else { return }
         let scoped = cookies.filter { $0.domain == cookie.domain && $0.path == cookie.path && $0.isSecure && $0.isHTTPOnly }
         guard !scoped.contains(where: { $0.name == cookie.name && $0.value != cookie.value }) else {
             throw TicketProblem.unavailable
         }
+        guard scoped.contains(where: { $0.name == cookie.name && $0.value == cookie.value }) else { return }
         for item in scoped where item.name == cookie.name || item.name == "ee_ticketing_csrf" {
-            await store.delete(item)
+            try? await CookieOperation<Void>().run { reply in store.delete(item) { reply(()) } }
         }
     }
 
     @MainActor
     static func fetch<T: Decodable>(_ result: T.Type, ticket: Int? = nil, arabic: Bool = false) async throws -> T {
-        guard let cookie = await sessionCookie() else { throw TicketProblem.signIn }
+        guard let cookie = try await sessionCookie() else { throw TicketProblem.signIn }
         let suffix = ticket.map { "/\($0)/qr" } ?? (arabic ? "?lang=ar" : "")
         let url = URL(string: "https://elements.com.qa/events/api/mobile/v1/tickets" + suffix)!
         let request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 15)
@@ -142,9 +292,9 @@ private final class TicketTransport: NSObject, URLSessionTaskDelegate {
     }
 
     @MainActor
-    private static func send(_ input: URLRequest, cookie: HTTPCookie) async throws -> (Data, HTTPURLResponse) {
+    private static func send(_ input: URLRequest, cookie: HTTPCookie, mime: String = "application/json") async throws -> (Data, HTTPURLResponse) {
         var request = input
-        request.setValue("application/json", forHTTPHeaderField: "Accept")
+        request.setValue(mime, forHTTPHeaderField: "Accept")
         request.setValue("\(cookie.name)=\(cookie.value)", forHTTPHeaderField: "Cookie")
         let config = URLSessionConfiguration.ephemeral
         config.httpShouldSetCookies = false
@@ -155,7 +305,7 @@ private final class TicketTransport: NSObject, URLSessionTaskDelegate {
         defer { session.invalidateAndCancel() }
         let (data, response) = try await session.data(for: request)
         guard let http = response as? HTTPURLResponse, http.url == input.url,
-              http.mimeType == "application/json" else { throw TicketProblem.unavailable }
+              http.mimeType == mime else { throw TicketProblem.unavailable }
         return (data, http)
     }
 }
@@ -182,9 +332,7 @@ struct TicketsView: View {
     var body: some View {
         ScrollView {
             LazyVStack(spacing: 16) {
-                if phase != .active {
-                    Color.clear
-                } else if let problem {
+                if let problem {
                     let guest = problem == .signIn
                     ContentUnavailableView {
                         Label(guest ? (arabic ? "تذاكري" : "My tickets") : (arabic ? "تعذّر تحميل التذاكر" : "Tickets unavailable"),
@@ -230,6 +378,10 @@ struct TicketsView: View {
                                     Label(arabic ? "عرض رمز الدخول" : "Show entry QR", systemImage: "qrcode")
                                         .frame(maxWidth: .infinity, minHeight: 32)
                                 }.buttonStyle(.borderedProminent)
+                                CalendarAction(arabic: arabic, compact: false) {
+                                    await CalendarEvent.booked(title: ticket.title, venue: ticket.venue,
+                                                               date: ticket.date, arabic: arabic)
+                                }
                             }
                             Button(arabic ? "تفاصيل التذكرة والاسترداد" : "Ticket details and refunds") {
                                 onOpen(ticket.details)
@@ -253,7 +405,7 @@ struct TicketsView: View {
         .task(id: reload) { await load() }
         .onChange(of: arabic) { tickets = nil; reload = UUID() }
         .onChange(of: phase) { _, state in
-            if state == .active { reload = UUID() } else { tickets = nil }
+            if state == .active { reload = UUID() }
         }
         .sheet(item: $selected, onDismiss: {
             if let destination {
@@ -337,6 +489,7 @@ private struct AdmissionPass: View {
             }
         }
         .privacySensitive()
+        .modifier(PrivacyCover(enabled: true))
         .preferredColorScheme(.dark)
         .task(id: reload) { await checkAdmission() }
         .onChange(of: phase) {

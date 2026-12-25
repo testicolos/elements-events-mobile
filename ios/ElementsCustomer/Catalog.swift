@@ -1,4 +1,7 @@
 import Foundation
+#if canImport(FoundationNetworking)
+import FoundationNetworking
+#endif
 
 struct CatalogEvent: Identifiable, Sendable {
     let id: String
@@ -71,7 +74,7 @@ struct CatalogPage: Sendable {
         return page
     }
 
-    private static func fetch(_ url: URL) async throws -> CatalogPage {
+    static func publicHTML(_ url: URL) async throws -> String {
         var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 15)
         request.httpShouldHandleCookies = false
         let (data, response) = try await URLSession.shared.data(for: request)
@@ -79,15 +82,15 @@ struct CatalogPage: Sendable {
               http.mimeType == "text/html", let body = String(data: data, encoding: .utf8) else {
             throw URLError(.badServerResponse)
         }
-        return try parse(body)
+        return body
     }
 
     static func load(arabic: Bool) async throws -> [CatalogEvent] {
-        let page = try await fetch(url(arabic: arabic))
+        let page = try await parse(publicHTML(url(arabic: arabic)))
         var events = page.events
         for path in Set(page.more) {
             try Task.checkCancellation()
-            let extra = try await fetch(url(path: path, arabic: arabic))
+            let extra = try await parse(publicHTML(url(path: path, arabic: arabic)))
             events += extra.events
         }
         var seen: Set<String> = []
@@ -95,7 +98,7 @@ struct CatalogPage: Sendable {
     }
 }
 
-private extension String {
+extension String {
     func fields(_ pattern: String) -> [String] {
         guard let regex = try? NSRegularExpression(pattern: pattern, options: .dotMatchesLineSeparators) else { return [] }
         return regex.matches(in: self, range: NSRange(startIndex..., in: self)).compactMap { match in
@@ -248,6 +251,7 @@ struct CatalogView: View {
                 .multilineTextAlignment(.leading)
                 .contentShape(Rectangle())
             }
+            .accessibilityIdentifier("event.details")
             .accessibilityHint(arabic ? "عرض تفاصيل الفعالية" : "View event details")
             Divider().padding(.horizontal, 16)
             HStack(spacing: 4) {

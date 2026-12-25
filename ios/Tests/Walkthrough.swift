@@ -1,0 +1,260 @@
+import XCTest
+import UIKit
+
+@MainActor
+final class Walkthrough: XCTestCase {
+    private func capture(_ name: String) {
+        Thread.sleep(forTimeInterval: 0.8)
+        let screen = XCUIScreen.main.screenshot()
+        let shot = XCTAttachment(screenshot: screen)
+        shot.name = name
+        shot.lifetime = .keepAlways
+        add(shot)
+        if ["05-Web-resumed", "11-Event-resumed", "28-Profile-resume", "29-Profile-later", "30-Cart-resume"].contains(name) {
+            // The native toolbar remains accessible even when WebKit goes
+            // black. Require actual page pixels below the toolbar.
+            var bytes = [UInt8](repeating: 0, count: 72 * 96)
+            let valid = bytes.withUnsafeMutableBytes { buffer -> Bool in
+                guard let raw = screen.image.cgImage,
+                      let middle = raw.cropping(to: CGRect(x: 0, y: raw.height / 4,
+                          width: raw.width, height: raw.height / 2)),
+                      let ctx = CGContext(data: buffer.baseAddress, width: 72, height: 96,
+                          bitsPerComponent: 8, bytesPerRow: 72, space: CGColorSpaceCreateDeviceGray(),
+                          bitmapInfo: CGImageAlphaInfo.none.rawValue) else { return false }
+                ctx.draw(middle, in: CGRect(x: 0, y: 0, width: 72, height: 96))
+                return true
+            }
+            XCTAssertTrue(valid && bytes.filter { $0 > 38 }.count > 20, "Blank WebKit content in " + name)
+        }
+    }
+
+    private func resume(_ app: XCUIApplication) {
+        XCUIDevice.shared.press(.home)
+        Thread.sleep(forTimeInterval: 1.5)
+        app.activate()
+        XCTAssertTrue(app.wait(for: .runningForeground, timeout: 8))
+    }
+
+    // Reproduce the production observation without signing a customer in,
+    // reserving inventory, or opening an actual checkout.
+    func testProfileAndCartContinuity() {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchArguments = ["-AppleLanguages", "(en)", "-elements.arabic", "NO",
+                               "-TestMember", "-TestCheckout", "-TestProfile"]
+        app.launch()
+        defer { app.terminate() }
+        let cart = app.buttons["customer.cart"].firstMatch
+        let account = app.buttons["Account"].firstMatch
+        XCTAssertTrue(account.waitForExistence(timeout: 12))
+        XCTAssertTrue(app.buttons["account.menu"].firstMatch.waitForExistence(timeout: 8))
+        XCTAssertEqual(cart.value as? String, "2")
+        capture("27-Two-on-events")
+        app.buttons["Saved"].firstMatch.tap()
+        resume(app)
+        XCTAssertEqual(cart.value as? String, "2")
+        account.tap()
+        let profile = app.buttons["Profile"].firstMatch
+        XCTAssertTrue(profile.waitForExistence(timeout: 8))
+        profile.tap()
+        let active = app.webViews.staticTexts["Session active"].firstMatch
+        XCTAssertTrue(active.waitForExistence(timeout: 12))
+        resume(app)
+        capture("28-Profile-resume")
+        Thread.sleep(forTimeInterval: 9)
+        capture("29-Profile-later")
+        XCTAssertTrue(active.isHittable)
+        XCTAssertEqual(cart.value as? String, "2")
+        cart.tap()
+        let total = app.webViews.staticTexts["QAR 398"].firstMatch
+        XCTAssertTrue(total.waitForExistence(timeout: 8))
+        resume(app)
+        capture("30-Cart-resume")
+        XCTAssertTrue(total.isHittable)
+        XCTAssertEqual(cart.value as? String, "2")
+        app.buttons["Close"].firstMatch.tap()
+        XCTAssertTrue(profile.waitForExistence(timeout: 8))
+        app.buttons["Events"].firstMatch.tap()
+        XCTAssertEqual(cart.value as? String, "2")
+    }
+
+    func testGuestAndResume() {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchArguments = ["-AppleLanguages", "(en)", "-elements.arabic", "NO"]
+        app.launch()
+        defer { app.terminate() }
+        let account = app.buttons["Account"].firstMatch
+        XCTAssertTrue(account.waitForExistence(timeout: 12))
+        _ = app.buttons["Save event"].firstMatch.waitForExistence(timeout: 8)
+        capture("01-Catalog")
+        account.tap()
+        XCTAssertTrue(app.buttons["Register"].firstMatch.waitForExistence(timeout: 6))
+        XCTAssertFalse(app.buttons["My wallet"].firstMatch.exists)
+        XCTAssertFalse(app.buttons["Delete account"].firstMatch.exists)
+        capture("02-Guest")
+        XCTAssertFalse(app.buttons["account.menu"].exists)
+        app.buttons["My tickets"].firstMatch.tap()
+        let signIn = app.buttons["Sign in"].firstMatch
+        XCTAssertTrue(signIn.waitForExistence(timeout: 16))
+        resume(app)
+        XCTAssertTrue(signIn.waitForExistence(timeout: 16))
+        capture("03-Tickets-resumed")
+    }
+
+    func testSignInResume() {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchArguments = ["-AppleLanguages", "(en)", "-elements.arabic", "NO"]
+        app.launch()
+        defer { app.terminate() }
+        let account = app.buttons["Account"].firstMatch
+        XCTAssertTrue(account.waitForExistence(timeout: 12))
+        account.tap()
+        let signIn = app.buttons["Sign in"].firstMatch
+        XCTAssertTrue(signIn.waitForExistence(timeout: 8))
+        signIn.tap()
+        _ = app.webViews.firstMatch.waitForExistence(timeout: 10)
+        Thread.sleep(forTimeInterval: 4)
+        capture("04-Web-before")
+        resume(app)
+        XCTAssertTrue(app.buttons["Close"].firstMatch.waitForExistence(timeout: 10))
+        continueAfterFailure = true
+        capture("05-Web-resumed")
+        Thread.sleep(forTimeInterval: 2)
+        capture("15-Web-later")
+        continueAfterFailure = false
+        XCTAssertTrue(app.webViews.firstMatch.exists)
+        let cookies = app.webViews.buttons["Essential only"].firstMatch
+        if cookies.exists && cookies.isHittable { cookies.tap() }
+        let email = app.webViews.textFields.firstMatch
+        XCTAssertTrue(email.waitForExistence(timeout: 6) && email.isHittable)
+        // Only type a synthetic fragment. Never post a live login.
+        email.tap()
+        email.typeText("test")
+        resume(app)
+        XCTAssertEqual(email.value as? String, "test")
+        capture("13-Retained-input")
+        XCTAssertTrue(app.buttons["auth.google"].firstMatch.waitForExistence(timeout: 6))
+        app.buttons["Close"].firstMatch.tap()
+        XCTAssertTrue(account.waitForExistence(timeout: 6))
+    }
+
+    func testAccountLanguageRoundTrip() {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        // A language override in process arguments would mask the user's
+        // preference and prevent the in-app switch from taking effect.
+        app.launchArguments = ["-AppleLanguages", "(en)"]
+        app.launch()
+        defer { app.terminate() }
+        let account = app.buttons["Account"].firstMatch
+        let switchBack = app.buttons["الإنجليزية"].firstMatch
+        if switchBack.waitForExistence(timeout: 2) { switchBack.tap() }
+        XCTAssertTrue(account.waitForExistence(timeout: 10))
+        account.tap()
+        let signIn = app.buttons["Sign in"].firstMatch
+        let registration = app.buttons["Register"].firstMatch
+        XCTAssertTrue(registration.waitForExistence(timeout: 8))
+        capture("22-English-initial")
+        let initial = registration.frame
+        let tab = account.frame
+        app.buttons["العربية"].firstMatch.tap()
+        XCTAssertTrue(app.buttons["إنشاء حساب"].firstMatch.waitForExistence(timeout: 8))
+        capture("06-Arabic")
+        XCTAssertFalse(registration.exists)
+        XCTAssertTrue(app.buttons["تسجيل الدخول"].firstMatch.isHittable)
+        XCTAssertLessThan(app.buttons["الحساب"].firstMatch.frame.midX, app.frame.midX)
+        switchBack.tap()
+        XCTAssertTrue(registration.waitForExistence(timeout: 8))
+        capture("23-English-restored")
+        XCTAssertTrue(signIn.isHittable && registration.isHittable)
+        XCTAssertFalse(app.buttons["إنشاء حساب"].firstMatch.exists)
+        XCTAssertEqual(account.frame.midX, tab.midX, accuracy: 1)
+        XCTAssertEqual(registration.frame.width, initial.width, accuracy: 1)
+        XCTAssertEqual(registration.frame.minX, initial.minX, accuracy: 1)
+        XCTAssertTrue(app.buttons["Terms and conditions"].firstMatch.exists)
+        XCTAssertTrue(app.buttons["Help and contact"].firstMatch.exists)
+        app.terminate()
+        app.launch()
+        XCTAssertTrue(account.waitForExistence(timeout: 10))
+        account.tap()
+        XCTAssertTrue(registration.waitForExistence(timeout: 8))
+        capture("24-English-relaunch")
+    }
+
+    func testMemberFixture() {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchArguments = ["-AppleLanguages", "(en)", "-TestMember"]
+        app.launch()
+        defer { app.terminate() }
+        let account = app.buttons["Account"].firstMatch
+        XCTAssertTrue(account.waitForExistence(timeout: 10))
+        account.tap()
+        let logout = app.buttons["account.signOut"].firstMatch
+        XCTAssertTrue(logout.waitForExistence(timeout: 8))
+        XCTAssertTrue(app.buttons["account.menu"].firstMatch.exists)
+        let cart = app.buttons["customer.cart"].firstMatch
+        XCTAssertEqual(cart.value as? String,"3")
+        capture("07-Fixture-account")
+        app.buttons["العربية"].firstMatch.tap()
+        XCTAssertTrue(app.buttons["محفظتي"].firstMatch.waitForExistence(timeout: 8))
+        capture("25-Member-Arabic")
+        app.buttons["الإنجليزية"].firstMatch.tap()
+        XCTAssertTrue(app.buttons["My wallet"].firstMatch.waitForExistence(timeout: 8))
+        XCTAssertTrue(app.buttons["Orders and receipts"].firstMatch.exists)
+        XCTAssertEqual(logout.label, "Sign out")
+        capture("26-Member-English")
+        resume(app)
+        XCTAssertTrue(logout.waitForExistence(timeout: 8))
+        XCTAssertEqual(cart.value as? String,"3")
+        app.buttons["My tickets"].firstMatch.tap()
+        let calendar = app.buttons["calendar.ticket"].firstMatch
+        XCTAssertTrue(calendar.waitForExistence(timeout: 8))
+        capture("08-Fixture-booked")
+        account.tap()
+        logout.tap()
+        XCTAssertTrue(logout.waitForNonExistence(timeout: 14))
+        account.tap()
+        XCTAssertTrue(app.buttons["Register"].firstMatch.waitForExistence(timeout: 8))
+        XCTAssertFalse(logout.exists)
+        XCTAssertFalse(app.buttons["account.menu"].exists)
+        XCTAssertEqual(cart.value as? String,"0")
+        capture("09-Fixture-logout")
+    }
+
+    func testEventAndCalendar() throws {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchArguments = ["-AppleLanguages", "(en)", "-elements.arabic", "NO"]
+        app.launch()
+        defer { app.terminate() }
+        let event = app.buttons["event.details"].firstMatch
+        guard event.waitForExistence(timeout: 22) else {
+            capture("Catalog-unavailable")
+            throw XCTSkip("Public catalog unavailable or empty")
+        }
+        event.tap()
+        let add = app.buttons["calendar.event"].firstMatch
+        XCTAssertTrue(add.waitForExistence(timeout: 22))
+        capture("10-Event")
+        resume(app)
+        XCTAssertTrue(add.waitForExistence(timeout: 10))
+        continueAfterFailure = true
+        capture("11-Event-resumed")
+        Thread.sleep(forTimeInterval: 2)
+        capture("14-Event-later")
+        add.tap()
+        let cancel = app.buttons["Cancel"].firstMatch
+        XCTAssertTrue(cancel.waitForExistence(timeout: 12))
+        capture("12-Calendar-editor")
+        cancel.tap()
+        let discard = app.buttons["Discard Changes"].firstMatch
+        if discard.waitForExistence(timeout: 2) { discard.tap() }
+        XCTAssertTrue(add.waitForExistence(timeout: 8))
+        XCTAssertFalse(app.staticTexts["You already added this event"].exists)
+        app.buttons["Close"].firstMatch.tap()
+        XCTAssertTrue(event.waitForExistence(timeout: 10))
+    }
+}

@@ -38,7 +38,7 @@ enum LiveLinks {
                               options: .regularExpression) != nil
         }
         return !["admin", "api", "webhooks", "event-check-in", "test-mail", "ticket-allocations",
-                 "sign-in/google"].contains { clean == "events/" + $0 || clean.hasPrefix("events/" + $0 + "/") }
+                 "sign-in/google", "sign-in/apple"].contains { clean == "events/" + $0 || clean.hasPrefix("events/" + $0 + "/") }
     }
 
     static func isCatalog(_ url: URL) -> Bool {

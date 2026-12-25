@@ -1,0 +1,24 @@
+name: iPhone verification
+on:
+  push:
+    branches: [ios/1.0.1-verification]
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: macos-15
+    timeout-minutes: 24
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Build and run iPhone tests
+        working-directory: ios
+        run: bash Tests/Verify.sh
+      - name: Save test evidence and unsigned builds
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: iPhone-checks
+          path: ios/Evidence
+          retention-days: 7
