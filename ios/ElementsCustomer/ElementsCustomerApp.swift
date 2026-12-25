@@ -197,9 +197,9 @@ private struct CustomerHome: View {
             Group {
                 switch tab {
                 case .events, .saved:
-                    CatalogView(arabic: arabic, savedOnly: tab == .saved, onOpen: open)
+                    CatalogView(arabic: arabic, savedOnly: tab == .saved, visible: web == nil, onOpen: open)
                 case .tickets:
-                    TicketsView(arabic: arabic, onOpen: open).id(ticketsRevision)
+                    TicketsView(arabic: arabic, visible: web == nil, onOpen: open).id(ticketsRevision)
                 case .account:
                     AccountLinks(session: session, arabic: arabic, open: open) {
                         ticketsRevision = UUID()
@@ -234,8 +234,14 @@ private struct CustomerHome: View {
         }
         .background(Color.black.ignoresSafeArea())
         .disabled(session.signingOut)
-        .task(id: phase) {
-            if phase == .active { await session.refresh() }
+        .task(id: phase == .active && web == nil) {
+            // While the web screen is open it owns the cart bridge. A native
+            // refresh must never replace the session during a payment.
+            guard phase == .active, web == nil else { return }
+            while !Task.isCancelled {
+                await session.refresh()
+                do { try await Task.sleep(for: .seconds(30)) } catch { return }
+            }
         }
         .onAppear { withAnimation(reduceMotion ? nil : .easeOut(duration: 0.55)) { appeared = true } }
         .onOpenURL { url in
@@ -244,7 +250,6 @@ private struct CustomerHome: View {
         }
         .fullScreenCover(item: $web, onDismiss: {
             ticketsRevision = UUID()
-            Task { await session.refresh() }
         }) { destination in
             WebScreen(initial: destination.url, arabic: arabic, session: session) { tab = .events }
         }

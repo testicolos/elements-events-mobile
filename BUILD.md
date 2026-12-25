@@ -1,8 +1,8 @@
 # Elements Events for iPhone
 
-**Release candidate 1.0.1 (4) · Shiptavio · Hold for verification**
+**Release candidate 1.0.1 (5) · Shiptavio · Hold for verification**
 
-This is an update to the existing Elements Events iPhone listing. Keep `com.shiptavio.elements`, the original signing organization and the shared `ElementsCustomer` scheme. The baseline in GitHub is 1.0.0 (3). Verify the last uploaded build in App Store Connect before signing. Increase both target configurations together if build 4 is already in use. Do not create a new listing or App ID.
+This is an update to the existing Elements Events iPhone listing. Keep `com.shiptavio.elements`, the original signing organization and the shared `ElementsCustomer` scheme. The baseline in GitHub is 1.0.0 (3). Verify the last uploaded build in App Store Connect before signing. Increase both target configurations together if build 5 is already in use. Do not create a new listing or App ID.
 
 ## Build on a Mac
 
@@ -22,6 +22,10 @@ Use `cd ios && bash Tests/Verify.sh` for an unsigned rebuild, Swift checks and i
 Use the full revision in the Actions run and the source-revision.txt file inside the unsigned-iphone artifact. The device IPA is for BrowserStack test signing. The iPhone-checks artifact from the same run includes the matching unmodified Simulator app. The disposable UI tests exercise the app with simulated checkout and member data. They do not verify live authorization or settlement.
 
 Card entry uses an isolated WebKit window with no injected scripts or customer session. A top-level Elements callback dismisses it and the original customer view requests its stored result. Never use a callback status as proof. Keep the foreground result view covered while the server is still deciding. A verified failure must end the attempt without Retry or automatic cart restoration. Explicit cancellation of an unpaid reservation is a separate action. Verify issuer redirects, 3DS, Apple Pay availability and cancellation on a controlled physical device before submission.
+
+## Admin changes
+
+Build 5 refreshes the active native list on foreground, on return from a website screen and every 30 seconds while visible. A slow connection adds to this interval. Pull to refresh still works. Public catalogue and artwork requests force revalidation. No notifications entitlement, admin login or server deployment is needed. The app does not reload an active web form, payment or QR pass to refresh the underlying list.
 
 ## Release gates
 

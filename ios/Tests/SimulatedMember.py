@@ -168,3 +168,27 @@ replace(marker, '''        if ProcessInfo.processInfo.arguments.contains("-TestC
         }
 ''' + marker)
 source.write_text(text)
+
+
+# Substitute the catalogue response in the disposable UI test copy only.
+# Exercise the real scheduling, parser and view with the production interval.
+source = root / 'ElementsCustomer/Catalog.swift'
+text = source.read_text()
+marker = '    @MainActor private func refresh(automatic: Bool = false) async {'
+replace(marker, '''    @State private var sampleReads = 0
+
+    @MainActor private func readCatalog() async throws -> [CatalogEvent] {
+        guard ProcessInfo.processInfo.arguments.contains("-TestAdminPublish") else {
+            return try await CatalogPage.load(arabic: arabic)
+        }
+        sampleReads += 1
+        let current = #"<article class="ee-event-card"><a href="/events/example-one"><time datetime="2028-02-02T19:00:00+03:00"></time><h3 class="ee-event-card__title">Evening concert</h3><span class="ee-event-card__price">QAR 199</span></a></article>"#
+        let added = #"<article class="ee-event-card"><a href="/events/example-two"><time datetime="2028-02-01T18:00:00+03:00"></time><h3 class="ee-event-card__title">New exhibition</h3><span class="ee-event-card__price">Free entry</span></a></article>"#
+        let response = sampleReads == 1 ? current : added + current.replacingOccurrences(of: "QAR 199", with: "Sold out")
+        return try await CatalogPage.load(arabic: arabic) { _ in response }
+    }
+
+''' + marker)
+replace('            let fresh = try await CatalogPage.load(arabic: arabic)',
+        '            let fresh = try await readCatalog()')
+source.write_text(text)

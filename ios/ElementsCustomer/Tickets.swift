@@ -47,7 +47,7 @@ extension WKHTTPCookieStore {
     }
 }
 
-private struct MemberTicket: Decodable, Identifiable {
+private struct MemberTicket: Decodable, Identifiable, Equatable {
     let id: Int
     let title, name, date, venue, status: String
 
@@ -282,12 +282,18 @@ private final class TicketTransport: NSObject, URLSessionTaskDelegate {
     @MainActor
     static func fetch<T: Decodable>(_ result: T.Type, ticket: Int? = nil, arabic: Bool = false) async throws -> T {
         guard let cookie = try await sessionCookie() else { throw TicketProblem.signIn }
+        try Task.checkCancellation()
         let suffix = ticket.map { "/\($0)/qr" } ?? (arabic ? "?lang=ar" : "")
         let url = URL(string: "https://elements.com.qa/events/api/mobile/v1/tickets" + suffix)!
-        let request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 15)
+        var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 15)
+        request.setValue("no-cache, no-store", forHTTPHeaderField: "Cache-Control")
         let (data, http) = try await send(request, cookie: cookie)
-        if http.statusCode == 401 { throw TicketProblem.signIn }
+        try Task.checkCancellation()
+        if [401, 403].contains(http.statusCode) { throw TicketProblem.signIn }
         guard http.statusCode == 200 else { throw TicketProblem.unavailable }
+        // A successful response might belong to the previous account.
+        guard try await sessionCookie()?.value == cookie.value else { throw TicketProblem.signIn }
+        try Task.checkCancellation()
         return try JSONDecoder().decode(result, from: data)
     }
 
@@ -321,13 +327,18 @@ private func ticketState(_ status: String, _ arabic: Bool) -> String {
 
 struct TicketsView: View {
     let arabic: Bool
+    let visible: Bool
     let onOpen: (URL) -> Void
     @Environment(\.scenePhase) private var phase
     @State private var tickets: [MemberTicket]?
     @State private var problem: TicketProblem?
     @State private var selected: MemberTicket?
     @State private var destination: URL?
-    @State private var reload = UUID()
+    @State private var refreshTask: Task<Void, Never>?
+
+    private var canRefresh: Bool {
+        visible && phase == .active && selected == nil && destination == nil
+    }
 
     var body: some View {
         ScrollView {
@@ -345,7 +356,7 @@ struct TicketsView: View {
                             onOpen(TicketTransport.web)
                         }.buttonStyle(.borderedProminent)
                         if !guest {
-                            Button(arabic ? "إعادة المحاولة" : "Try again") { reload = UUID() }
+                            Button(arabic ? "إعادة المحاولة" : "Try again") { refresh() }
                         }
                     }.padding(.top, 48)
                 } else if let tickets {
@@ -401,19 +412,21 @@ struct TicketsView: View {
             }.padding()
         }
         .privacySensitive()
-        .refreshable { await load() }
-        .task(id: reload) { await load() }
-        .onChange(of: arabic) { tickets = nil; reload = UUID() }
-        .onChange(of: phase) { _, state in
-            if state == .active { reload = UUID() }
-        }
+        .refreshable { await refresh()?.value }
+        .onChange(of: canRefresh, initial: true) { _, _ in refresh() }
+        .onChange(of: arabic) { tickets = nil; refresh() }
+        .onDisappear { stopRefreshing() }
         .sheet(item: $selected, onDismiss: {
             if let destination {
                 self.destination = nil
                 onOpen(destination)
-            } else { reload = UUID() }
+            }
         }) { ticket in
-            AdmissionPass(ticket: ticket, arabic: arabic) { url in
+            AdmissionPass(ticket: ticket, arabic: arabic, sessionExpired: {
+                tickets = nil
+                problem = .signIn
+                selected = nil
+            }) { url in
                 destination = url
                 selected = nil
             }
@@ -424,24 +437,50 @@ struct TicketsView: View {
         .tint(Color(red: 1, green: 0.282, blue: 0.302))
     }
 
-    @MainActor private func load() async {
-        guard phase == .active else { return }
-        problem = nil
-        do {
-            let result = try await TicketTransport.fetch(TicketListResponse.self, arabic: arabic)
-            guard phase == .active, !Task.isCancelled else { return }
-            tickets = result.tickets.filter { $0.id > 0 }
-        } catch {
+    @MainActor private func stopRefreshing() {
+        refreshTask?.cancel()
+        refreshTask = nil
+    }
+
+    // One owner for the current request or its next wake-up. Pulling to
+    // refresh supersedes both and waits only for the new request.
+    @MainActor @discardableResult private func refresh() -> Task<Void, Never>? {
+        stopRefreshing()
+        guard canRefresh else { return nil }
+        let request = Task { @MainActor in
             guard !Task.isCancelled else { return }
-            tickets = nil
-            problem = error as? TicketProblem ?? .unavailable
+            do {
+                let result = try await TicketTransport.fetch(TicketListResponse.self, arabic: arabic)
+                guard !Task.isCancelled, canRefresh else { return }
+                let list = result.tickets.filter { $0.id > 0 }
+                if tickets != list { tickets = list }
+                if problem != nil { problem = nil }
+            } catch {
+                guard !Task.isCancelled, canRefresh else { return }
+                let issue = error as? TicketProblem ?? .unavailable
+                if tickets != nil { tickets = nil }
+                if problem != issue { problem = issue }
+                if issue == .signIn {
+                    refreshTask = nil
+                    return
+                }
+            }
+            refreshTask = Task { @MainActor in
+                do { try await Task.sleep(for: .seconds(30)) } catch { return }
+                guard !Task.isCancelled, canRefresh else { return }
+                refreshTask = nil
+                refresh()
+            }
         }
+        refreshTask = request
+        return request
     }
 }
 
 private struct AdmissionPass: View {
     let ticket: MemberTicket
     let arabic: Bool
+    let sessionExpired: () -> Void
     let open: (URL) -> Void
     @Environment(\.scenePhase) private var phase
     @Environment(\.dismiss) private var dismiss
@@ -519,6 +558,10 @@ private struct AdmissionPass: View {
             } catch {
                 guard !Task.isCancelled else { return }
                 image = nil
+                if error as? TicketProblem == .signIn {
+                    sessionExpired()
+                    return
+                }
                 notice = arabic ? "تعذّر التحقق من التذكرة. افتح تفاصيل التذكرة أو أعد المحاولة." : "Unable to verify this ticket. Open ticket details or try again."
                 return
             }

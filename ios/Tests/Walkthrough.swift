@@ -78,6 +78,25 @@ final class Walkthrough: XCTestCase {
         XCTAssertEqual(cart.value as? String, "2")
     }
 
+    func testAdminPublishWhileEventsOpen() {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchArguments = ["-AppleLanguages", "(en)", "-elements.arabic", "NO", "-TestAdminPublish"]
+        app.launch()
+        defer { app.terminate() }
+        let cards = app.buttons.matching(identifier: "event.details")
+        XCTAssertTrue(cards.firstMatch.waitForExistence(timeout: 20))
+        XCTAssertEqual(cards.count, 1)
+        XCTAssertTrue(app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "QAR 199")).firstMatch.exists)
+        capture("31-Before-publish")
+        // Do not tap, switch tabs or relaunch. Wait through a normal interval.
+        XCTAssertTrue(cards.element(boundBy: 1).waitForExistence(timeout: 48))
+        XCTAssertEqual(cards.count, 2)
+        XCTAssertTrue(app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "Free entry")).firstMatch.exists)
+        XCTAssertTrue(app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "Sold out")).firstMatch.exists)
+        capture("32-After-publish")
+    }
+
     func testGuestAndResume() {
         continueAfterFailure = false
         let app = XCUIApplication()
