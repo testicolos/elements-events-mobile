@@ -3,7 +3,7 @@ import Foundation
 @main
 struct StateChecks {
     static func main() throws {
-        for result in ["failed", "paid", "cancelled", "expired", "refunded", "refund_pending"] {
+        for result in ["review", "failed", "paid", "cancelled", "expired", "refunded", "refund_pending"] {
             precondition(CheckoutPresentation.resolve(result, userClosed: true, alreadyOffered: false) == .finished)
         }
         for result in ["pending", "checking", "canCancel"] {
@@ -13,7 +13,9 @@ struct StateChecks {
         precondition(CheckoutPresentation.resolve("canCancel", userClosed: true, alreadyOffered: true) == .wait)
         precondition(CheckoutPresentation.resolve(nil, userClosed: false, alreadyOffered: false) == .unavailable)
         precondition(CheckoutPresentation.resolve("success", userClosed: false, alreadyOffered: false) == .unavailable)
-        precondition(CheckoutPresentation.interval(0) == 4 && CheckoutPresentation.interval(1000) == 30)
+        precondition(CheckoutPresentation.pollDelay(elapsed: .zero) == .seconds(1))
+        precondition(CheckoutPresentation.pollDelay(elapsed: .milliseconds(350)) == .milliseconds(650))
+        precondition(CheckoutPresentation.pollDelay(elapsed: .seconds(2)) == .zero)
         func quantity(_ json: String) throws -> Int? {
             try JSONDecoder().decode(CartSummary.self, from: Data(json.utf8)).count
         }
@@ -89,7 +91,7 @@ struct StateChecks {
             precondition(PaymentOutcome.verified(name, original: UUID(), document: document) == nil)
             precondition(PaymentOutcome.verified(name, original: nil, document: document) == nil)
         }
-        for invalid in ["pending", "checking", "success", "unknown", "canCancel", ""] {
+        for invalid in ["pending", "checking", "review", "success", "unknown", "canCancel", ""] {
             precondition(PaymentOutcome.verified(invalid, original: original, document: document) == nil)
         }
         let forged = URL(string: document.absoluteString + "&status=paid")!

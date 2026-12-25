@@ -98,7 +98,7 @@ replace('    private func start() {', r'''    let fixture = ProcessInfo.processI
             } else if handoffs == 2 {
                 Self.fixtureDeclined = true
                 body = #"<section data-payment-result="failed"><h1>Payment failed</h1><a data-payment-retry href="checkout-fixture://open">Retry payment</a><form data-ee-checkout-cancel><button>Cancel unpaid checkout</button></form></section>"#
-            } else if handoffs == 3 && reads > 1 {
+            } else if handoffs == 3 && reads > 4 {
                 UserDefaults.standard.set(true, forKey: "fixture.paymentConfirmed")
                 body = #"<section data-payment-result="paid"><h1>Payment successful</h1><p>One test ticket issued.</p></section>"#
             } else {

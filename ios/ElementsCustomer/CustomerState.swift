@@ -113,13 +113,16 @@ enum CheckoutPresentation: Equatable {
         switch state {
         case "canCancel" where userClosed && !alreadyOffered: return .askBeforeCancelling
         case "checking", "pending", "canCancel": return .wait
-        case "failed", "paid", "received", "cancelled", "expired", "refunded", "refund_pending": return .finished
+        // A review must display the server's instructions, never a success badge.
+        case "review", "failed", "paid", "received", "cancelled", "expired", "refunded", "refund_pending": return .finished
         default: return .unavailable
         }
     }
 
-    static func interval(_ index: Int) -> Int {
-        [4, 6, 10, 15, 20, 30][min(max(index, 0), 5)]
+    // Start at most one authenticated status GET per second. Slow requests
+    // finish before another can start, with no backlog of missed polls.
+    static func pollDelay(elapsed: Duration) -> Duration {
+        max(.zero, .seconds(1) - elapsed)
     }
 }
 

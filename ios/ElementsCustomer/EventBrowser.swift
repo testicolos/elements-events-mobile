@@ -81,7 +81,7 @@ private final class EventBrowser: NSObject, ObservableObject, WKNavigationDelega
     private var check: Task<Void, Never>?
     private var timeout: Task<Void, Never>?
     private var poll: Task<Void, Never>?
-    private var pollCount = 0
+    private var statusStarted: ContinuousClock.Instant?
     private var policyCheck: Task<Void, Never>?
     private var pendingCheckout: PendingCheckout?
     private var checkoutPolicy: (page: URL, host: String, received: Date)?
@@ -197,7 +197,6 @@ private final class EventBrowser: NSObject, ObservableObject, WKNavigationDelega
     func refreshPayment() {
         guard let status = recovery.takeReturn() else { return }
         terminated = false
-        pollCount = 0
         returnedAttempt = LiveLinks.returnID(status)
         activePayment = returnedAttempt
         offeredAttempt = nil
@@ -269,6 +268,7 @@ private final class EventBrowser: NSObject, ObservableObject, WKNavigationDelega
         foreground = active
         check?.cancel()
         guard active else {
+            poll?.cancel()
             checkoutPolicy = nil
             // Keep the unapproved candidate in memory only. Fetch fresh
             // policy on resume, never present checkout while inactive.
@@ -281,7 +281,6 @@ private final class EventBrowser: NSObject, ObservableObject, WKNavigationDelega
         if pendingCheckout != nil { validateCheckout(); return }
         guard policyCheck == nil, recovery.awaitingReturn == nil, !failed else { return }
         if terminated { recover(); return }
-        if returning && waitingForResult { pollCount = 0 }
         if returning, let host = view.superview as? BrowserSurface {
             host.resume(view)
         }
@@ -391,10 +390,11 @@ private final class EventBrowser: NSObject, ObservableObject, WKNavigationDelega
                 self.offerCancellation = true
             case .wait:
                 self.waitingForResult = true
-                let delay = CheckoutPresentation.interval(self.pollCount)
-                self.pollCount = min(self.pollCount + 1, 5)
-                try? await Task.sleep(for: .seconds(delay))
-                guard !Task.isCancelled, self.foreground, self.generation == token,
+                let elapsed = self.statusStarted?.duration(to: .now) ?? .zero
+                do { try await Task.sleep(for: CheckoutPresentation.pollDelay(elapsed: elapsed)) }
+                catch { return }
+                guard !Task.isCancelled, self.foreground, self.generation == token, !self.failed,
+                      self.waitingForResult, !self.offerCancellation, self.payment == nil,
                       self.returnedAttempt == attempt, self.view.url == url, !self.busy else { return }
                 self.load(url)
             case .finished:
@@ -414,7 +414,7 @@ private final class EventBrowser: NSObject, ObservableObject, WKNavigationDelega
         waitingForResult = false
         userClosedCheckout = false
         poll?.cancel()
-        pollCount = 0
+        statusStarted = nil
         returnedAttempt = nil
         offeredAttempt = nil
         offerCancellation = false
@@ -550,6 +550,7 @@ private final class EventBrowser: NSObject, ObservableObject, WKNavigationDelega
     }
 
     func webView(_ webView: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) {
+        if returnedAttempt != nil { statusStarted = .now }
         documentRevision &+= 1
         eventReady = false
         start()
@@ -562,7 +563,9 @@ private final class EventBrowser: NSObject, ObservableObject, WKNavigationDelega
         }
         restoreOffset = nil
         recoveryCount = 0
-        pageRevision &+= 1
+        // The status document already queried the gateway. Don't refetch
+        // the customer, cart and account for every pending poll.
+        if !waitingForResult { pageRevision &+= 1 }
         end()
         checkPaymentResult()
     }
@@ -895,8 +898,18 @@ struct WebScreen: View {
             } else if showingResult {
                 ZStack {
                     Color.black.ignoresSafeArea()
-                    ProgressView().tint(.white).controlSize(.large)
-                        .accessibilityIdentifier("payment.waiting")
+                    VStack(spacing: 18) {
+                        ProgressView().tint(.white).controlSize(.large)
+                            .accessibilityIdentifier("payment.waiting")
+                        Text(arabic ? "يرجى الانتظار بينما نتحقق من عملية الدفع."
+                                    : "Please wait while we verify your payment.")
+                            .font(.body.weight(.medium))
+                            .foregroundStyle(.white)
+                            .multilineTextAlignment(.center)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .accessibilityIdentifier("payment.waiting.message")
+                    }
+                    .padding(.horizontal, 28)
                     VStack {
                         Spacer()
                         Button(arabic ? "عرض الطلبات" : "View orders") {
@@ -915,6 +928,9 @@ struct WebScreen: View {
         .allowsHitTesting(!session.signingOut)
         .task(id: browser.pageRevision) {
             if browser.pageRevision > 0 { await session.refresh() }
+        }
+        .onChange(of: browser.outcome) { _, result in
+            if result != nil { Task { await session.refresh() } }
         }
         .modifier(PrivacyCover(enabled: true))
         .onChange(of: phase, initial: true) { _, value in

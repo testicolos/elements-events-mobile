@@ -15,19 +15,21 @@ struct ElementsCustomerApp: App {
 }
 
 private enum SectionTab: Int, CaseIterable {
-    case events, saved, tickets, account
-    var icon: String {
+    case events, saved, elements, tickets, account
+    var icon: Image {
         switch self {
-        case .events: "calendar"
-        case .saved: "bookmark"
-        case .tickets: "ticket"
-        case .account: "person.crop.circle"
+        case .events: Image(systemName: "calendar")
+        case .saved: Image(systemName: "bookmark")
+        case .elements: Image("ElementsMark").resizable()
+        case .tickets: Image(systemName: "ticket")
+        case .account: Image(systemName: "person.crop.circle")
         }
     }
     func label(_ ar: Bool) -> String {
         switch self {
         case .events: ar ? "الفعاليات" : "Events"
         case .saved: ar ? "المحفوظات" : "Saved"
+        case .elements: ar ? "إليمنتس" : "Elements"
         case .tickets: ar ? "تذاكري" : "My tickets"
         case .account: ar ? "الحساب" : "Account"
         }
@@ -155,7 +157,7 @@ private struct CustomerHome: View {
                      account: session.identity, signal: boothPush.refreshID, arabic: arabic)
     }
     @AppStorage("elements.arabic") private var arabic = Locale.preferredLanguages.first?.hasPrefix("ar") ?? false
-    @State private var tab = SectionTab.events
+    @State private var tab = SectionTab.elements
     @State private var web: Destination?
     @StateObject private var session = CustomerSession()
     @State private var ticketsRevision = UUID()
@@ -216,6 +218,8 @@ private struct CustomerHome: View {
                 switch tab {
                 case .events, .saved:
                     CatalogView(arabic: arabic, savedOnly: tab == .saved, visible: web == nil, onOpen: open)
+                case .elements:
+                    ElementsShowcase(arabic: arabic).id(arabic)
                 case .tickets:
                     TicketsView(arabic: arabic, visible: web == nil, onOpen: open).id(ticketsRevision)
                 case .account:
@@ -238,8 +242,8 @@ private struct CustomerHome: View {
                         tab = item
                     } label: {
                         VStack(spacing: 5) {
-                            Image(systemName: item.icon).font(.title3)
-                                .symbolVariant(item == tab ? .fill : .none)
+                            item.icon.font(.title3).symbolVariant(item == tab ? .fill : .none)
+                                .scaledToFit().frame(width: 27, height: 27).accessibilityHidden(true)
                             Text(item.label(arabic)).font(.caption.weight(.medium))
                                 .lineLimit(2).minimumScaleFactor(0.75)
                                 .multilineTextAlignment(.center)
@@ -247,6 +251,7 @@ private struct CustomerHome: View {
                         .frame(maxWidth: .infinity, minHeight: 56).contentShape(Rectangle())
                     }
                     .foregroundStyle(item == tab ? Color.accentColor : .secondary)
+                    .accessibilityIdentifier(item == .elements ? "tab.elements" : item.label(arabic))
                     .accessibilityAddTraits(item == tab ? .isSelected : [])
                 }
             }

@@ -53,10 +53,17 @@ extension Walkthrough {
         let started = ProcessInfo.processInfo.systemUptime
         callback.tap()
         XCTAssertTrue(wait.waitForExistence(timeout: 24))
+        let message = app.staticTexts["payment.waiting.message"].firstMatch
+        XCTAssertTrue(message.waitForExistence(timeout: 2))
+        XCTAssertEqual(message.label, "Please wait while we verify your payment.")
         XCTAssertFalse(prompts.firstMatch.exists)
         capture("20-Offline-wait")
         XCTAssertTrue(app.staticTexts["Payment successful"].firstMatch.waitForExistence(timeout: 32))
-        XCTAssertGreaterThanOrEqual(ProcessInfo.processInfo.systemUptime - started, 4)
+        // Four pending responses then one verified paid response. The old
+        // backoff would take 35 seconds even for fully local documents.
+        let duration = ProcessInfo.processInfo.systemUptime - started
+        XCTAssertGreaterThanOrEqual(duration, 3.9)
+        XCTAssertLessThan(duration, 20)
         XCTAssertFalse(wait.exists)
         XCTAssertFalse(close.exists)
         XCTAssertFalse(prompts.firstMatch.exists)
