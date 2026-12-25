@@ -1,8 +1,8 @@
 # Elements Events for iPhone
 
-**Release candidate 1.0.1 (9) · Shiptavio · Hold for verification**
+**Release candidate 1.0.1 (10) · Shiptavio · Hold for verification**
 
-This is an update to the existing Elements Events iPhone listing. Keep `com.shiptavio.elements`, the original signing organization and the shared `ElementsCustomer` scheme. The baseline in GitHub is 1.0.0 (3). Verify the last uploaded build in App Store Connect before signing. Increase both target configurations together if build 9 is already in use. Do not create a new listing or App ID.
+This is an update to the existing Elements Events iPhone listing. Keep `com.shiptavio.elements`, the original signing organization and the shared `ElementsCustomer` scheme. The baseline in GitHub is 1.0.0 (3). Verify the last uploaded build in App Store Connect before signing. Increase both target configurations together if build 10 is already in use. Do not create a new listing or App ID.
 
 ## Build on a Mac
 
@@ -25,9 +25,9 @@ Card entry uses an isolated WebKit window with no injected scripts or customer s
 
 ## Checkout confirmation and launch
 
-A verified result for the current hosted attempt appears in a native page above the authenticated browser. My tickets and Orders keep the same customer session. Done intentionally leaves the checkout. Issuance still pending must never claim that tickets are ready. Unresolved status stays covered and offers an Orders exit. Confirmed failure offers no retry. The server still determines payment, stock and ticket issuance.
+A verified result for the current hosted attempt appears in a native page above the authenticated browser. My tickets and Orders keep the same customer session. Done intentionally leaves the checkout. Issuance still pending must never claim that tickets are ready. Unresolved status stays covered with a bilingual waiting message and an Orders exit. The active screen asks Elements for a verified update at most once per second, with no overlapping requests. Slower server responses can extend the wait. Confirmed failure offers no retry. The server still determines payment, stock and ticket issuance.
 
-The launch animation uses the three homepage panels, moving upward in 800 ms with a 120 ms stagger. It runs once at startup, skips Reduce Motion and never waits for the network. The UI test holds the first frame in a disposable copy to capture it.
+Both apps open to the Elements tab. The native Events tab remains accessible. On iPhone, Apple and Google sign-in appear at the bottom of Account, Sign in and Register. The launch animation uses the three homepage panels, moving upward in 800 ms with a 120 ms stagger. It runs once at startup, skips Reduce Motion and never waits for the network. The UI test holds the first frame in a disposable copy to capture it.
 
 ## Admin changes
 
