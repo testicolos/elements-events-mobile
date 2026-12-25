@@ -34,6 +34,15 @@ public final class BoothAlertChecks {
         var both = BoothAlertPolicy.snapshot(first,2,Set.of("1"),Set.of("2"));
         var generic = BoothAlertPolicy.snapshot(first,1,Set.of(),Set.of());
         var second = BoothAlertPolicy.snapshot(next,1,Set.of("1"),Set.of());
+        var optingIn = new BoothAlertPolicy.Enrollment(scope,5);
+        check(!optingIn.accepts(first,4) && !optingIn.accepts(first,5),"pre-consent requests ignored");
+        check(!optingIn.accepts(next,6) && !optingIn.accepts("",6),"account switch and logout invalidate enrollment");
+        check(optingIn.accepts(first,6) && !yes.hasNew(yes),"old unread decision is a silent baseline");
+        check(other.hasNew(yes) && !other.hasNew(other),"first new decision exactly once");
+        var again = new BoothAlertPolicy.Enrollment(scope,8);
+        check(!again.accepts(first,7) && again.accepts(first,9) && !both.hasNew(both),"fresh baseline on re-enrollment");
+        check(new BoothAlertPolicy.Enrollment(BoothAlertPolicy.scope(next),9).accepts(next,10)
+                && !second.hasNew(second),"new session starts silently");
         check(!none.hasNew(none),"empty inbox");
         check(yes.hasNew(none) && no.hasNew(none),"accepted or declined");
         check(!yes.decisions.contains("1") && !yes.decisions.equals(second.decisions),"opaque scoped decision");

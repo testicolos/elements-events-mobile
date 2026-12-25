@@ -164,3 +164,65 @@ struct BoothDecisions: Equatable, Sendable {
         return BoothDecisions(accepted: accepted, declined: declined)
     }
 }
+
+// The stored preference is a one-way session digest. A pending removal
+// must never turn back into consent if the user changes iOS Settings.
+enum BoothRegistration: Equatable {
+    case none, wait, register, remove
+
+    // Keep the three-field wire format used by the existing iPhone app.
+    struct Request: Encodable {
+        let token: String
+        let language: String
+        let enabled: Bool
+
+        init(token: String, arabic: Bool, enabled: Bool) {
+            self.token = token
+            self.language = arabic ? "ar" : "en"
+            self.enabled = enabled
+        }
+    }
+
+    // A colon cannot occur in a base64 session digest.
+    static func removal(_ key: String) -> String { "remove:" + key }
+    static func removing(_ value: String?) -> Bool { value?.hasPrefix("remove:") == true }
+
+    static func resolve(_ stored: String?, key: String, authorized: Bool, available: Bool) -> Self {
+        if stored == removal(key) { return .remove }
+        guard stored == key else { return .none }
+        guard authorized else { return .remove }
+        return available ? .register : .wait
+    }
+}
+
+// A notification may arrive before the session is restored. Consume it once,
+// only after a fresh authenticated inbox read for that same opt-in.
+struct BoothTaps {
+    private var pending: String?
+    private var recent: [String] = []
+
+    mutating func receive(id: String, consent: String?) -> Bool {
+        guard let consent, !consent.isEmpty, !BoothRegistration.removing(consent),
+              !id.isEmpty, !recent.contains(id) else { return false }
+        if recent.count >= 32 { recent.removeFirst() }
+        recent.append(id)
+        pending = consent
+        return true
+    }
+
+    mutating func consume(for consent: String?) -> Bool {
+        defer { pending = nil }
+        return pending != nil && pending == consent
+    }
+}
+
+struct BoothDismissal {
+    let count: Int
+    let decisions: BoothDecisions?
+
+    func covers(count: Int, decisions: BoothDecisions?) -> Bool {
+        // A change in worker availability or a temporary details outage is
+        // not a new decision. Different known order IDs always surface.
+        self.count == count && (decisions == nil || self.decisions == decisions)
+    }
+}

@@ -84,6 +84,7 @@ struct StateChecks {
         precondition(browser.safePage == LiveLinks.page("order-history/"))
         print("PASS cart units and empty state, safe recovery, duplicate handoff, retry, cancellation return, shared table, no transfer replay")
         checkBoothDecisions()
+        try checkBoothNotifications()
         let original = UUID()
         let document = URL(string: "https://elements.com.qa/events/payment-return/?id=" + original.uuidString)!
         for name in ["paid","failed","received","cancelled","expired","refunded","refund_pending"] {
@@ -102,6 +103,60 @@ struct StateChecks {
 }
 
 private extension StateChecks {
+    static func checkBoothNotifications() throws {
+        let fixture = String(repeating: "a0", count: 32)
+        for arabic in [false, true] {
+            for enabled in [false, true] {
+                let request = BoothRegistration.Request(token: fixture, arabic: arabic, enabled: enabled)
+                let body = try JSONEncoder().encode(request)
+                let parsed = try JSONSerialization.jsonObject(with: body) as? [String: Any]
+                precondition(parsed?.count == 3)
+                precondition(parsed?["token"] as? String == fixture)
+                precondition(parsed?["language"] as? String == (arabic ? "ar" : "en"))
+                precondition(parsed?["enabled"] as? Bool == enabled)
+            }
+        }
+        let member = "customer-A"
+        let other = "customer-B"
+        let removal = BoothRegistration.removal(member)
+        for permission in [false, true] {
+            for available in [false, true] {
+                for saved in [nil, "", other, BoothRegistration.removal(other)] as [String?] {
+                    precondition(BoothRegistration.resolve(saved, key: member,
+                                                          authorized: permission, available: available) == .none)
+                }
+                precondition(BoothRegistration.resolve(removal, key: member,
+                                                      authorized: permission, available: available) == .remove)
+                let expected: BoothRegistration = !permission ? .remove : (available ? .register : .wait)
+                precondition(BoothRegistration.resolve(member, key: member,
+                                                      authorized: permission, available: available) == expected)
+            }
+        }
+        var taps = BoothTaps()
+        precondition(!taps.receive(id: "1", consent: nil))
+        precondition(!taps.receive(id: "1", consent: removal))
+        precondition(!taps.receive(id: "", consent: member))
+        precondition(taps.receive(id: "1", consent: member))
+        precondition(!taps.receive(id: "1", consent: member))
+        precondition(taps.consume(for: member))
+        precondition(!taps.consume(for: member))
+        precondition(!taps.receive(id: "1", consent: member))
+        precondition(taps.receive(id: "2", consent: member))
+        precondition(!taps.consume(for: other))
+        precondition(!taps.consume(for: member))
+        precondition(taps.receive(id: "3", consent: member))
+        precondition(!taps.consume(for: nil))
+        precondition(!taps.consume(for: member))
+        let accepted = BoothDecisions(accepted: [1], declined: [])
+        let dismissed = BoothDismissal(count: 1, decisions: accepted)
+        precondition(dismissed.covers(count: 1, decisions: accepted))
+        precondition(dismissed.covers(count: 1, decisions: nil))
+        precondition(!dismissed.covers(count: 1, decisions: BoothDecisions(accepted: [2], declined: [])))
+        precondition(!dismissed.covers(count: 1, decisions: BoothDecisions(accepted: [], declined: [1])))
+        precondition(!dismissed.covers(count: 2, decisions: nil))
+        print("PASS booth permission, opt-out, capability, account, tap and dismissal policy")
+    }
+
     static func checkBoothDecisions() {
         func row(_ id: String, _ status: String, marker: String? = nil) -> String {
             let unread = marker.map { " data-ee-approval-id=\"\($0)\"" } ?? ""

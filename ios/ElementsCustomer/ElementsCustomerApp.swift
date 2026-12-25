@@ -100,6 +100,7 @@ struct CartButton: View {
 }
 
 struct CustomerMenu: View {
+    @EnvironmentObject private var boothPush: BoothPush
     @ObservedObject var session: CustomerSession
     let arabic: Bool
     let open: (URL) -> Void
@@ -119,7 +120,7 @@ struct CustomerMenu: View {
                 Button(role: .destructive) {
                     Task {
                         do {
-                            try await session.signOut()
+                            try await session.signOut(push: boothPush, arabic: arabic)
                             didSignOut()
                         } catch {
                             failed = true
@@ -151,7 +152,7 @@ struct CustomerMenu: View {
 
 private struct CustomerHome: View {
     @EnvironmentObject private var boothPush: BoothPush
-    @State private var dismissedBooths: BoothInbox?
+    @State private var dismissedBooths: BoothDismissal?
     private var boothContext: BoothRefresh {
         BoothRefresh(active: phase == .active && web == nil && session.signedIn && !session.signingOut,
                      account: session.identity, signal: boothPush.refreshID, arabic: arabic)
@@ -206,12 +207,13 @@ private struct CustomerHome: View {
             .id(arabic)
             .padding(.leading, 17).padding(.trailing, 8).padding(.vertical, 7)
             Divider()
-            if boothContext.active, session.booths.count > 0, session.booths != dismissedBooths {
+            if boothContext.active, session.booths.count > 0,
+               dismissedBooths?.covers(count: session.booths.count, decisions: session.booths.decisions) != true {
                 BoothBanner(inbox: session.booths, arabic: arabic) {
                     open(LiveLinks.page("booth-requests/"))
                 } dismiss: {
                     // Hide the banner only. Reading requires viewing the actual rows.
-                    dismissedBooths = session.booths
+                    dismissedBooths = BoothDismissal(count: session.booths.count, decisions: session.booths.decisions)
                 }
             }
             Group {
@@ -274,13 +276,12 @@ private struct CustomerHome: View {
             while !Task.isCancelled {
                 let refreshed = await session.refreshBooths()
                 guard !Task.isCancelled else { return }
-                if refreshed {
-                    if boothPush.consumeTap(), session.booths.count > 0, web == nil {
-                        open(LiveLinks.page("booth-requests/"))
-                        return
-                    }
-                    await boothPush.sync(session: session, arabic: arabic)
+                if refreshed, boothPush.consumeTap(for: session.boothConsentKey),
+                   session.booths.count > 0, web == nil {
+                    open(LiveLinks.page("booth-requests/"))
+                    return
                 }
+                await boothPush.sync(session: session, arabic: arabic, refreshed: refreshed)
                 do { try await Task.sleep(for: .seconds(30)) } catch { return }
             }
         }
@@ -357,7 +358,7 @@ private struct AccountLinks: View {
                     Button(role: .destructive) {
                         Task {
                             do {
-                                try await session.signOut()
+                                try await session.signOut(push: boothPush, arabic: arabic)
                                 didSignOut()
                             } catch { logoutFailed = true }
                         }
@@ -384,9 +385,15 @@ private struct AccountLinks: View {
                         }
                     }
                     .disabled(boothPush.working)
+                    .accessibilityIdentifier("booth.push.toggle")
                 } footer: {
-                    Text(arabic ? "إشعار خاص على هذا الجهاز عند قبول الطلب أو رفضه خلال جلسة تسجيل الدخول الحالية."
-                         : "Get a private alert on this iPhone when your booth request is accepted or declined during this sign-in.")
+                    if boothPush.enabled && (!session.booths.pushAvailable || !boothPush.registered(arabic: arabic)) {
+                        Text(arabic ? "بانتظار مزامنة الإشعارات. ستستمر التحديثات داخل التطبيق."
+                             : "Waiting to sync booth alerts. In-app updates remain available.")
+                    } else {
+                        Text(arabic ? "إشعار خاص على هذا الجهاز عند قبول الطلب أو رفضه خلال جلسة تسجيل الدخول الحالية."
+                             : "Get a private alert on this iPhone when your booth request is accepted or declined during this sign-in.")
+                    }
                 }
             }
             Section {

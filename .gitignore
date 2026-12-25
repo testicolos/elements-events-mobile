@@ -1,0 +1,19 @@
+# Keep platform configuration and provider credentials out of mobile source.
+google-services*.json
+GoogleService-Info*.plist
+*firebase-adminsdk*.json
+*service-account*.json
+*.p8
+*.p12
+*.mobileprovision
+*.jks
+*.keystore
+*.pem
+*.pfx
+*.key
+.env
+.env.*
+*.ipa
+*.aab
+*.apk
+*.xcarchive/

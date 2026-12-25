@@ -43,7 +43,7 @@ final class ElementsData {
         if (!cookie.matches("ee_ticketing_session=[0-9a-f]{64}")) return false;
         return path.matches("/events/api/mobile/v1/tickets(?:\\?lang=(?:ar|en)|/[1-9][0-9]*/qr)?")
                 || path.equals(API+"cart") || path.equals(API+"account") || path.equals("/events/")
-                || path.equals("/events/api/booth-approvals/") || path.equals("/events/booth-requests/");
+                || path.equals("/events/api/booth-approvals/") || path.equals("/events/api/booth-approvals/?android=1") || path.equals("/events/booth-requests/");
     }
 
     static byte[] fetch(String path, String cookie, int limit) throws IOException {

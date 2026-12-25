@@ -1,0 +1,47 @@
+import groovy.json.JsonSlurper
+
+// Applied only for -PelementsFcm=true. The approved project ID and number
+// must come independently from the account owner, never from the input file.
+// Map only FCM's four resources as documented in
+// https://firebase.google.com/docs/android/google-services-plugin-and-file
+def approvedId = providers.gradleProperty('elementsFirebaseProjectId').orNull
+def approvedNumber = providers.gradleProperty('elementsFirebaseProjectNumber').orNull
+def configPath = providers.gradleProperty('elementsFirebaseJson').orNull
+if (!(approvedId ==~ /[a-z][a-z0-9-]{4,28}[a-z0-9]/) ||
+        !(approvedNumber ==~ /[1-9][0-9]{4,19}/) || !configPath) {
+    throw new GradleException('Supply the approved Elements project ID, number and private Android client configuration')
+}
+
+def appId = 'qa.com.elements.customer'
+if (android.defaultConfig.applicationId != appId || android.buildTypes.release.applicationIdSuffix) {
+    throw new GradleException('Firebase is restricted to the existing Elements release package')
+}
+def source = new File(configPath)
+if (!source.isAbsolute() || !source.isFile() || source.canonicalFile.name != 'google-services.json' ||
+        source.canonicalFile.toPath().startsWith(rootDir.parentFile.canonicalFile.toPath()) ||
+        source.length() > 1024 * 1024) {
+    throw new GradleException('Supply an absolute path to google-services.json outside the mobile repository')
+}
+
+def resources
+try {
+    def config = new JsonSlurper().parse(source, 'UTF-8')
+    def info = config.project_info
+    if (config.type || config.private_key || info.project_id != approvedId ||
+            info.project_number != approvedNumber) throw new IllegalArgumentException()
+    def clients = config.client.findAll { it.client_info?.android_client_info?.package_name == appId }
+    if (clients.size() != 1) throw new IllegalArgumentException()
+    def client = clients.first()
+    String sdkId = client.client_info.mobilesdk_app_id
+    if (!(sdkId ==~ /1:${approvedNumber}:android:[0-9a-f]{8,64}/) || client.api_key.size() != 1) {
+        throw new IllegalArgumentException()
+    }
+    String apiKey = client.api_key.first().current_key
+    if (!(apiKey ==~ /A[\w-]{38}/)) throw new IllegalArgumentException()
+    resources = [google_app_id: sdkId, google_api_key: apiKey,
+                 gcm_defaultSenderId: approvedNumber, project_id: approvedId]
+} catch (Exception ignored) {
+    // Parser errors can include configuration fragments. Never echo them.
+    throw new GradleException('Invalid or mismatched Elements Firebase Android client configuration')
+}
+resources.each { name, value -> android.buildTypes.release.resValue 'string', name, value }

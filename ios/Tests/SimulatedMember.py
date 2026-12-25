@@ -13,6 +13,7 @@ def replace(old, new):
 
 replace('    static let web = URL(', '''    // The synthetic cookie is never installed into WKWebView or sent over the network.
     @MainActor private static var member = ProcessInfo.processInfo.arguments.contains("-TestMember")
+    @MainActor private static var fixtureBoothReads = 0
     @MainActor private static var fakeSession: HTTPCookie? {
         guard member else { return nil }
         let value = String(repeating: "0", count: 64)
@@ -34,7 +35,16 @@ replace('        var request = input', r'''        if ProcessInfo.processInfo.ar
             case ("GET","/events/api/booth-approvals"), ("GET","/events/api/booth-approvals/"):
                 let test = ProcessInfo.processInfo.arguments
                 let unread = test.contains("-TestAccepted") || test.contains("-TestDeclined")
-                json = unread ? #"{"unread":1}"# : #"{"unread":0}"#
+                // The service can go offline between dismissal and resume.
+                // Simulator builds must never call APNs even when it is ready.
+                fixtureBoothReads += 1
+                if unread {
+                    if fixtureBoothReads.isMultiple(of: 2) {
+                        json = #"{"unread":1,"push_available":false}"#
+                    } else {
+                        json = #"{"unread":1,"push_available":true}"#
+                    }
+                } else { json = #"{"unread":0}"# }
             case ("GET","/events/booth-requests"), ("GET","/events/booth-requests/"):
                 let state = ProcessInfo.processInfo.arguments.contains("-TestAccepted") ? "awaiting-payment" : "declined"
                 json = #"<li class="ee-card ee-order ee-order-history__order" data-order-id="15" data-booth-status="\#(state)" data-ee-approval-id="15"></li>"#

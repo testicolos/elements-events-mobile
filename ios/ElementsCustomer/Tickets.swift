@@ -108,13 +108,24 @@ final class CustomerSession: NSObject, ObservableObject, WKHTTPCookieStoreObserv
     private var verifiedSession: String? {
         didSet {
             guard oldValue != verifiedSession else { return }
-            if oldValue != nil {
-                UNUserNotificationCenter.current().removeAllDeliveredNotifications()
-                UserDefaults.standard.removeObject(forKey: BoothPush.preference)
-            }
+            if oldValue != nil { clearBoothRegistration() }
             identity = UUID()
             booths = BoothInbox()
         }
+    }
+
+    private func clearBoothRegistration() {
+        UNUserNotificationCenter.current().removeAllDeliveredNotifications()
+        UserDefaults.standard.removeObject(forKey: BoothPush.preference)
+        if BoothPush.configured { UIApplication.shared.unregisterForRemoteNotifications() }
+    }
+
+    private func reconcileStoredConsent() {
+        // On a cold launch oldValue is nil, even if WebKit has replaced or
+        // expired the previous login. Do not transfer that login's preference.
+        guard let stored = UserDefaults.standard.string(forKey: BoothPush.preference) else { return }
+        if let key = boothConsentKey, stored == key || stored == BoothRegistration.removal(key) { return }
+        clearBoothRegistration()
     }
 
     // Remember explicit push consent across launches of this session only.
@@ -203,6 +214,7 @@ final class CustomerSession: NSObject, ObservableObject, WKHTTPCookieStoreObserv
                 guard current == revision, !Task.isCancelled, latest?.value == cookie.value else { return }
                 verifiedSession = cookie.value
                 signedIn = true
+                reconcileStoredConsent()
                 if let count, badge == cartRevision { cartCount = count }
                 return
             } catch TicketProblem.signIn {
@@ -216,18 +228,32 @@ final class CustomerSession: NSObject, ObservableObject, WKHTTPCookieStoreObserv
         } else {
             signedIn = false
         }
+        reconcileStoredConsent()
         let guestCount = try? await TicketTransport.guestCart()
         guard current == revision, !Task.isCancelled, badge == cartRevision else { return }
         if let guestCount { cartCount = guestCount }
     }
 
-    func signOut() async throws {
+    func signOut(push: BoothPush, arabic: Bool) async throws {
         guard !signingOut else { throw TicketProblem.unavailable }
+        let account = identity
+        let token = push.tokenForSignOut(key: boothConsentKey)
         signingOut = true
         observerTask?.cancel()
         revision &+= 1
         defer { signingOut = false }
-        try await TicketTransport.signOut()
+        if let cookie = try await TicketTransport.sessionCookie() {
+            guard cookie.value == verifiedSession, account == identity else { throw TicketProblem.signIn }
+            // Never wait on the notification service to log out. Server logout
+            // must also remove this session's binding, including concurrent writes.
+            if let token {
+                Task { @MainActor in
+                    try? await TicketTransport.registerBoothAlerts(cookie, token: token, arabic: arabic, enabled: false)
+                    if account == self.identity { push.invalidateRegistration() }
+                }
+            }
+            try await TicketTransport.signOut(cookie)
+        }
         verifiedSession = nil
         cartCount = 0
         signedIn = false
@@ -333,11 +359,6 @@ private final class TicketTransport: NSObject, URLSessionTaskDelegate {
         return inbox
     }
 
-    private struct Registration: Encodable {
-        let token: String
-        let language: String
-        let enabled: Bool
-    }
     private struct RegistrationReply: Decodable { let success: Bool }
 
     @MainActor
@@ -347,7 +368,8 @@ private final class TicketTransport: NSObject, URLSessionTaskDelegate {
         request.httpMethod = "POST"
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         request.setValue("1", forHTTPHeaderField: "X-Elements-Booth")
-        request.httpBody = try JSONEncoder().encode(Registration(token: token, language: arabic ? "ar" : "en", enabled: enabled))
+        let body = BoothRegistration.Request(token: token, arabic: arabic, enabled: enabled)
+        request.httpBody = try JSONEncoder().encode(body)
         let (data, http) = try await send(request, cookie: cookie)
         guard http.statusCode == 200, data.count <= 8192,
               try JSONDecoder().decode(RegistrationReply.self, from: data).success else { throw TicketProblem.unavailable }
@@ -359,8 +381,7 @@ private final class TicketTransport: NSObject, URLSessionTaskDelegate {
     }
 
     @MainActor
-    static func signOut() async throws {
-        guard let cookie = try await sessionCookie() else { return }
+    static func signOut(_ cookie: HTTPCookie) async throws {
         let url = LiveLinks.page("api/mobile/v1/logout")
         var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 15)
         request.httpMethod = "POST"

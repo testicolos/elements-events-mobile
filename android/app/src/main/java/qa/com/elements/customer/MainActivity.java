@@ -92,6 +92,7 @@ public final class MainActivity extends ElementsActivity {
         if (arabic == language) return;
         prefs.edit().putBoolean("ar",language).apply();
         arabic = language;
+        if (signedIn()) BoothPush.instance(this).sync(verified,false);
         root.setLayoutDirection(arabic ? View.LAYOUT_DIRECTION_RTL : View.LAYOUT_DIRECTION_LTR);
         root.setTextDirection(arabic ? View.TEXT_DIRECTION_FIRST_STRONG_RTL : View.TEXT_DIRECTION_FIRST_STRONG_LTR);
         feed.reset();
@@ -112,6 +113,7 @@ public final class MainActivity extends ElementsActivity {
     @Override protected void onResume() {
         super.onResume();
         active = true;
+        BoothPush.instance(this).visible(this,true);
         if (page == 3 && (webOpened || !ElementsData.session().isEmpty())) tab(3);
         webOpened = false;
         refreshCustomer();
@@ -164,14 +166,10 @@ public final class MainActivity extends ElementsActivity {
                     if (changed && page == 4) tab(4);
                 });
                 if (token.isEmpty()) return;
-                CustomerSync.Inbox decisions = CustomerSync.inbox(token);
+                CustomerSync.Inbox decisions = CustomerSync.inbox(token,BoothPush.instance(this).supported());
                 runOnUiThread(() -> {
                     if (!matches(turn,token,guestToken)) return;
-                    alerts.update(token,decisions);
-                    if (decisions.same(inbox)) return;
-                    dismissed = false;
-                    inbox = decisions;
-                    showDecisions();
+                    receiveBooth(token,decisions);
                 });
             } catch (ElementsData.Expired expired) {
                 runOnUiThread(() -> {
@@ -197,6 +195,22 @@ public final class MainActivity extends ElementsActivity {
     private boolean matches(int turn, String token, String guestToken) {
         return active && turn == syncGeneration && token.equals(ElementsData.session())
                 && (!token.isEmpty() || guestToken.equals(CustomerSync.cookie("ee_ticketing_guest_cart")));
+    }
+
+    void receiveBooth(String token,CustomerSync.Inbox decisions) {
+        if (!active || isDestroyed() || !signedIn() || !token.equals(verified)
+                || decisions.sequence<inbox.sequence) return;
+        alerts.update(token,decisions);
+        boolean changed=!decisions.same(inbox);
+        inbox=decisions;
+        if (changed) {
+            dismissed=false;
+            showDecisions();
+        }
+    }
+
+    void boothSettingsChanged() {
+        if (active && !isDestroyed() && signedIn()) alerts.showRemote(verified);
     }
 
     private void showDecisions() {
@@ -227,6 +241,7 @@ public final class MainActivity extends ElementsActivity {
     @Override protected void onPause() {
         if (curtain != null) curtain.dismiss();
         active = false;
+        BoothPush.instance(this).visible(this,false);
         syncGeneration++;
         root.removeCallbacks(refresh);
         super.onPause();
@@ -493,6 +508,7 @@ public final class MainActivity extends ElementsActivity {
         resetCustomer();
         worker.execute(() -> {
             try {
+                BoothPush.instance(this).beforeLogout();
                 ElementsData.signOut(cookie);
                 runOnUiThread(() -> {
                     CustomerSync.clearRevoked(cookie,() -> {

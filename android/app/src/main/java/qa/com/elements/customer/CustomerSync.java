@@ -45,22 +45,27 @@ final class CustomerSync {
 
     static final class Inbox {
         final int count;
+        boolean pushAvailable;
+        long sequence;
         final Set<String> accepted = new HashSet<>(), declined = new HashSet<>();
         Inbox(int count) { this.count = count; }
         boolean same(Inbox other) {
             return other != null && count == other.count && accepted.equals(other.accepted) && declined.equals(other.declined);
         }
+        private String text(boolean ar,String en,String arabic) { return ar ? arabic : en; }
         boolean specific() { return count == accepted.size()+declined.size(); }
-        String title(ElementsActivity a) {
+        String title(ElementsActivity a) { return title(a.arabic); }
+        String title(boolean ar) {
             if (count==1 && specific()) return !accepted.isEmpty()
-                ? a.t("Booth request accepted","تم قبول طلب الحجز")
-                : a.t("Booth request declined","تم رفض طلب الحجز");
-            return a.t("Booth request updates","تحديثات طلبات الحجز");
+                ? text(ar,"Booth request accepted","تم قبول طلب الحجز")
+                : text(ar,"Booth request declined","تم رفض طلب الحجز");
+            return text(ar,"Booth request updates","تحديثات طلبات الحجز");
         }
-        String detail(ElementsActivity a) {
-            if (count>1 && specific()) return a.t("Accepted " + accepted.size() + " · Declined " + declined.size(),
+        String detail(ElementsActivity a) { return detail(a.arabic); }
+        String detail(boolean ar) {
+            if (count>1 && specific()) return text(ar,"Accepted " + accepted.size() + " · Declined " + declined.size(),
                     "المقبولة " + accepted.size() + " · المرفوضة " + declined.size());
-            return a.t("View reservation requests","عرض طلبات الحجز");
+            return text(ar,"View reservation requests","عرض طلبات الحجز");
         }
     }
     static Inbox decisions(int count,String page) {
@@ -85,15 +90,25 @@ final class CustomerSync {
         }
         return result.specific() ? result : new Inbox(count);
     }
-    static Inbox inbox(String cookie) throws Exception {
-        if(cookie.isEmpty()) return new Inbox(0);
-        JSONObject data = new JSONObject(read("/events/api/booth-approvals/",cookie,8192));
+    private static final java.util.concurrent.atomic.AtomicLong REQUESTS=new java.util.concurrent.atomic.AtomicLong();
+    static long inboxSequence() { return REQUESTS.get(); }
+    static Inbox inbox(String cookie,boolean capability) throws Exception {
+        if (cookie.isEmpty()) return new Inbox(0);
+        long sequence=REQUESTS.incrementAndGet();
+        String query=capability ? "?android=1" : "";
+        JSONObject data = new JSONObject(read("/events/api/booth-approvals/"+query,cookie,8192));
+        if (!(data.opt("unread") instanceof Integer)) throw new IllegalArgumentException();
         int count=data.getInt("unread");
-        if(count<0 || count>1_000_000) throw new IllegalArgumentException();
-        if(count==0) return new Inbox(0);
-        try { return decisions(count,read("/events/booth-requests/",cookie,2_000_000)); }
-        catch(ElementsData.Expired denied){ throw denied; }
-        catch(Exception unavailable) { return new Inbox(count); }
+        if (count<0 || count>1_000_000) throw new IllegalArgumentException();
+        Inbox result=new Inbox(count);
+        if (count>0) {
+            try { result=decisions(count,read("/events/booth-requests/",cookie,2_000_000)); }
+            catch (ElementsData.Expired denied) { throw denied; }
+            catch (Exception unavailable) { /* generic notice only */ }
+        }
+        result.pushAvailable=capability && Boolean.TRUE.equals(data.opt("push_available"));
+        result.sequence=sequence;
+        return result;
     }
     // Remove only the revoked customer session and its CSRF seed. This leaves
     // language, consent and unrelated cookies intact.

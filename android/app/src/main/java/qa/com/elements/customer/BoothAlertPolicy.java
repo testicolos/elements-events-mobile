@@ -32,6 +32,20 @@ final class BoothAlertPolicy {
         return matches(stored,session) && nonce != null && !nonce.isEmpty() && nonce.equals(supplied);
     }
 
+    // Consent takes effect with a fresh authenticated baseline. A request
+    // already in flight at the permission prompt cannot establish it.
+    static final class Enrollment {
+        final String scope;
+        private final long after;
+        Enrollment(String scope, long after) {
+            this.scope = scope;
+            this.after = after;
+        }
+        boolean accepts(String session, long sequence) {
+            return sequence > after && matches(scope,session);
+        }
+    }
+
     static final class Snapshot {
         final int count;
         final Set<String> decisions;

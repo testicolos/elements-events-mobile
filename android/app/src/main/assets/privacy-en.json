@@ -9,7 +9,7 @@
   ],
   [
     "Booth alerts",
-    "While signed in, you can opt in to local notifications when this app checks your reservation requests on the main screen. Android may ask for permission. We keep a local record of notices already shown, linked to this sign-in. Turn alerts off in Account or sign out to clear this record. A calendar draft may prompt a duplicate warning even if you cancelled it."
+    "While signed in, you can opt in to local notifications when this app checks your reservation requests on the main screen. Android may ask for permission. We keep a local record of notices already shown, linked to this sign-in. Turn alerts off in Account or sign out to clear this record. A calendar draft may prompt a duplicate warning even if you cancelled it. When available, you can separately choose alerts while the app is closed. Google Firebase Cloud Messaging uses an installation identifier and a device token. Elements links that token and your language to this sign-in to send a generic update. The app checks the current account before showing a decision. Turning this option off or signing out stops alerts on this device and requests removal of the binding."
   ],
   [
     "Accounts and tickets",

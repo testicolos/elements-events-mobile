@@ -173,14 +173,33 @@ final class Walkthrough: XCTestCase {
             resume(app)
             XCTAssertFalse(notice.exists)
             Thread.sleep(forTimeInterval: 4)
+            XCTAssertFalse(notice.exists, "Capability changes cannot revive a dismissed decision")
             app.buttons["Account"].firstMatch.tap()
             let logout = app.buttons["account.signOut"].firstMatch
             XCTAssertTrue(logout.waitForExistence(timeout: 8))
+            XCTAssertFalse(app.buttons["booth.push.toggle"].firstMatch.exists, "No remote opt-in on Simulator")
             logout.tap()
             XCTAssertTrue(logout.waitForNonExistence(timeout: 12))
             app.buttons["Account"].firstMatch.tap()
             XCTAssertTrue(app.buttons["Register"].firstMatch.waitForExistence(timeout: 10))
             XCTAssertFalse(notice.exists)
+        }
+    }
+
+    func testBoothDecisionsArabic() {
+        continueAfterFailure = false
+        for accepted in [true, false] {
+            let app = XCUIApplication()
+            app.launchArguments = ["-AppleLanguages", "(ar)", "-elements.arabic", "YES", "-TestMember",
+                                   accepted ? "-TestAccepted" : "-TestDeclined"]
+            app.launch()
+            defer { app.terminate() }
+            let notice = app.buttons["booth.open"].firstMatch
+            XCTAssertTrue(notice.waitForExistence(timeout: 12))
+            XCTAssertTrue(notice.label.contains(accepted ? "تم قبول طلب الحجز" : "تم رفض طلب الحجز"))
+            capture(accepted ? "Booth-accepted-ar" : "Booth-declined-ar")
+            app.buttons["booth.dismiss"].firstMatch.tap()
+            XCTAssertTrue(notice.waitForNonExistence(timeout: 6))
         }
     }
 

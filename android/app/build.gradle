@@ -2,15 +2,41 @@ plugins {
     id 'com.android.application'
 }
 
+// Debug and default release builds retain local alerts without the FCM SDK.
+def flag = { name ->
+    String value = providers.gradleProperty(name).orElse('false').get()
+    if (!(value in ['true', 'false'])) throw new GradleException("Expected true or false for $name")
+    value == 'true'
+}
+def liveFcm = flag('elementsFcm')
+def checkFcm = flag('elementsFcmCheck')
+if (liveFcm && checkFcm) throw new GradleException('Choose only one FCM build mode')
+def includeFcm = liveFcm || checkFcm
+
 android {
     namespace 'qa.com.elements.customer'
     compileSdk 36
+
+    buildFeatures {
+        buildConfig true
+        resValues true
+    }
+    sourceSets {
+        debug.java.srcDirs += ['src/noFcm/java', 'src/boothJob/java']
+        release {
+            java.srcDir(includeFcm ? 'src/fcm/java' : 'src/noFcm/java')
+            if (includeFcm) {
+                java.srcDir 'src/boothJob/java'
+                manifest.srcFile 'src/fcm/AndroidManifest.xml'
+            }
+        }
+    }
 
     defaultConfig {
         applicationId 'qa.com.elements.customer'
         minSdk 26
         targetSdk 36
-        versionCode 5
+        versionCode 6
         versionName '1.0.1'
         testInstrumentationRunner 'qa.com.elements.customer.CustomerChecks'
     }
@@ -19,6 +45,11 @@ android {
         debug {
             applicationIdSuffix '.dev'
             versionNameSuffix '-dev'
+            buildConfigField 'boolean', 'ELEMENTS_FCM_ENABLED', 'false'
+        }
+        release {
+            buildConfigField 'boolean', 'ELEMENTS_FCM_ENABLED', liveFcm.toString()
+            if (checkFcm) versionNameSuffix '-fcm-check'
         }
     }
 
@@ -29,7 +60,10 @@ android {
     }
 }
 
+if (liveFcm) apply from: 'firebase-client.gradle'
+
 dependencies {
+    if (includeFcm) releaseImplementation 'com.google.firebase:firebase-messaging:26.0.3'
     implementation 'com.google.zxing:core:3.5.4'
     implementation 'org.jsoup:jsoup:1.24.1'
     coreLibraryDesugaring 'com.android.tools:desugar_jdk_libs_nio:2.1.5'

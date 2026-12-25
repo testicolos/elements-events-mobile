@@ -73,7 +73,9 @@ final class BoothPush: NSObject, ObservableObject, UIApplicationDelegate, UNUser
     @Published private(set) var working = false
     @Published private(set) var enabled = false
     @Published var failed = false
-    private var pendingOpen = false
+    private var taps = BoothTaps()
+    private var explicitChange = false
+    private var storedPreference: String? { UserDefaults.standard.string(forKey: Self.preference) }
     private var operation: Task<Void, Never>?
     private var token: String?
     private var account: UUID?
@@ -88,10 +90,12 @@ final class BoothPush: NSObject, ObservableObject, UIApplicationDelegate, UNUser
     }
 
     func application(_ application: UIApplication, didRegisterForRemoteNotificationsWithDeviceToken data: Data) {
-        guard Self.configured, !data.isEmpty else { return }
+        guard Self.configured, storedPreference != nil else { return }
+        guard (16...256).contains(data.count) else { finishRegistration(success: false); return }
         let fresh = data.map { String(format: "%02x", $0) }.joined()
         if token != fresh { syncedLanguage = nil }
         token = fresh
+        if BoothRegistration.removing(storedPreference) { UIApplication.shared.unregisterForRemoteNotifications() }
         finishRegistration(success: true)
     }
 
@@ -104,10 +108,9 @@ final class BoothPush: NSObject, ObservableObject, UIApplicationDelegate, UNUser
         waitingForToken = false
         if !success {
             token = nil
-            if working {
-                UserDefaults.standard.removeObject(forKey: Self.preference)
+            if explicitChange {
                 failed = true
-                working = false
+                explicitChange = false
             }
             return // Wait for the next scheduled check instead of retrying recursively.
         }
@@ -116,8 +119,11 @@ final class BoothPush: NSObject, ObservableObject, UIApplicationDelegate, UNUser
 
     nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter,
                                             willPresent notification: UNNotification) async -> UNNotificationPresentationOptions {
-        if notification.request.content.userInfo["elements"] as? String == "booth" {
-            await MainActor.run { self.refreshID = UUID() }
+        if notification.request.trigger is UNPushNotificationTrigger,
+           notification.request.content.userInfo["elements"] as? String == "booth" {
+            await MainActor.run {
+                if Self.configured, self.storedPreference != nil { self.refreshID = UUID() }
+            }
         }
         // The signed-in banner is the single foreground presentation.
         return []
@@ -126,22 +132,42 @@ final class BoothPush: NSObject, ObservableObject, UIApplicationDelegate, UNUser
     nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter,
                                             didReceive response: UNNotificationResponse) async {
         guard response.actionIdentifier == UNNotificationDefaultActionIdentifier,
+              response.notification.request.trigger is UNPushNotificationTrigger,
               response.notification.request.content.userInfo["elements"] as? String == "booth" else { return }
+        let id = response.notification.request.identifier
         await MainActor.run {
-            self.pendingOpen = true
+            let consent = self.storedPreference
+            guard Self.configured, self.taps.receive(id: id, consent: consent) else { return }
             self.refreshID = UUID()
         }
     }
 
-    func consumeTap() -> Bool {
-        defer { pendingOpen = false }
-        return pendingOpen
+    func consumeTap(for key: String? = nil) -> Bool {
+        let consent = storedPreference == key ? key : nil
+        return taps.consume(for: consent)
+    }
+
+    func tokenForSignOut(key: String?) -> String? {
+        guard Self.configured, let key, storedPreference == key || storedPreference == BoothRegistration.removal(key) else { return nil }
+        return token
+    }
+
+    func registered(arabic: Bool) -> Bool {
+        account != nil && token != nil && syncedLanguage == arabic
+    }
+
+    func invalidateRegistration() {
+        // A failed logout must be able to restore the still-active opt-in.
+        syncedLanguage = nil
+        refreshID = UUID()
     }
 
     func reset() {
         operation?.cancel()
         timeout?.cancel()
         waitingForToken = false
+        explicitChange = false
+        token = nil
         account = nil
         syncedLanguage = nil
         working = false
@@ -159,77 +185,110 @@ final class BoothPush: NSObject, ObservableObject, UIApplicationDelegate, UNUser
         }
     }
 
-    // Only an explicit tap may request notification permission. Existing
-    // users keep in-app updates if permission is denied or APNs is offline.
+    private func revoke(_ key: String) {
+        UserDefaults.standard.set(BoothRegistration.removal(key), forKey: Self.preference)
+        _ = consumeTap()
+        enabled = false
+        syncedLanguage = nil
+        account = nil
+        UNUserNotificationCenter.current().removeAllDeliveredNotifications()
+        if token != nil { UIApplication.shared.unregisterForRemoteNotifications() }
+    }
+
+    // Only an explicit tap may request permission. A revocation takes
+    // effect locally even when the worker or registration endpoint is down.
     func toggle(session: CustomerSession, arabic: Bool) {
         guard Self.configured, (session.booths.pushAvailable || enabled), !working,
               let key = session.boothConsentKey else { return }
         let current = session.identity
-        working = true
         failed = false
+        if enabled {
+            revoke(key)
+            explicitChange = true
+            operation = Task { @MainActor in
+                // Removal can proceed without a successful inbox GET.
+                await sync(session: session, arabic: arabic, refreshed: false)
+            }
+            return
+        }
+        working = true
         operation = Task { @MainActor in
+            defer { if current == session.identity { working = false } }
+            guard !Task.isCancelled, current == session.identity, key == session.boothConsentKey else { return }
             do {
-                if enabled {
-                    guard let token else { throw URLError(.cannotConnectToHost) }
-                    try await session.registerBoothAlerts(token: token, arabic: arabic, enabled: false, account: current)
-                    guard !Task.isCancelled, current == session.identity else { return }
-                    UserDefaults.standard.removeObject(forKey: Self.preference)
-                    syncedLanguage = nil
-                    enabled = false
-                    working = false
-                    UNUserNotificationCenter.current().removeAllDeliveredNotifications()
-                    return
-                }
                 let center = UNUserNotificationCenter.current()
                 let allowed = try await center.requestAuthorization(options: [.alert, .sound])
                 guard !Task.isCancelled, current == session.identity, key == session.boothConsentKey else { return }
                 guard allowed else {
-                    working = false
                     if let settings = URL(string: UIApplication.openNotificationSettingsURLString) {
                         _ = await UIApplication.shared.open(settings)
                     }
                     return
                 }
                 UserDefaults.standard.set(key, forKey: Self.preference)
-                if token == nil { requestToken() }
-                else { refreshID = UUID() }
+                // A previous opt-out may have unregistered the cached token.
+                token = nil
+                enabled = true
+                explicitChange = true
+                refreshID = UUID()
             } catch {
-                if !Task.isCancelled { working = false; failed = true }
+                if !Task.isCancelled { failed = true }
             }
         }
     }
 
-    func sync(session: CustomerSession, arabic: Bool) async {
-        guard Self.configured, session.booths.pushAvailable, let key = session.boothConsentKey,
-              UserDefaults.standard.string(forKey: Self.preference) == key else { return }
+    func sync(session: CustomerSession, arabic: Bool, refreshed: Bool) async {
+        guard Self.configured, !working, let key = session.boothConsentKey, let stored = storedPreference,
+              stored == key || stored == BoothRegistration.removal(key) else { return }
         let current = session.identity
         let settings = await UNUserNotificationCenter.current().notificationSettings()
-        guard !Task.isCancelled, key == session.boothConsentKey,
-              UserDefaults.standard.string(forKey: Self.preference) == key else { return }
-        let allowed = settings.authorizationStatus == .authorized
+        guard !Task.isCancelled, !working, current == session.identity,
+              key == session.boothConsentKey, storedPreference == stored else { return }
+        let action = BoothRegistration.resolve(stored, key: key,
+                                                authorized: settings.authorizationStatus == .authorized,
+                                                available: refreshed && session.booths.pushAvailable)
+        switch action {
+        case .none: return
+        case .wait:
+            enabled = true // Keep the off switch available during an outage.
+            return
+        case .remove:
+            if stored == key { revoke(key) }
+        case .register:
+            enabled = true
+            if account == current && syncedLanguage == arabic && token != nil { return }
+        }
         guard let token else {
-            // A new app process must acquire its own APNs token, even
-            // when revoking a previous opt-in after a Settings change.
+            // Reacquire on a cold start, including to remove an old binding.
             requestToken()
             return
         }
-        if enabled && working { return } // The user is disabling alerts.
-        if enabled && allowed && account == current && syncedLanguage == arabic { return }
-        do {
-            try await session.registerBoothAlerts(token: token, arabic: arabic, enabled: allowed, account: current)
-            guard !Task.isCancelled, current == session.identity else { return }
-            account = current
-            syncedLanguage = arabic
-            enabled = allowed
-            working = false
-            if !allowed { UserDefaults.standard.removeObject(forKey: Self.preference) }
-        } catch {
-            guard !Task.isCancelled else { return }
-            if working && !enabled {
-                UserDefaults.standard.removeObject(forKey: Self.preference)
-                failed = true
+        let registering = action == .register
+        working = true
+        defer {
+            if current == session.identity {
+                working = false
+                if Task.isCancelled { refreshID = UUID() }
             }
-            working = false
+        }
+        do {
+            try await session.registerBoothAlerts(token: token, arabic: arabic, enabled: registering, account: current)
+            guard !Task.isCancelled, current == session.identity, self.token == token else { return }
+            explicitChange = false
+            if registering {
+                account = current
+                syncedLanguage = arabic
+            } else {
+                UserDefaults.standard.removeObject(forKey: Self.preference)
+                self.token = nil
+            }
+        } catch {
+            guard !Task.isCancelled, current == session.identity else { return }
+            // Keep session-scoped intent for the next authenticated sync.
+            if explicitChange {
+                failed = true
+                explicitChange = false
+            }
         }
     }
 }
