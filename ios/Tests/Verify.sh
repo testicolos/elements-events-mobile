@@ -32,6 +32,7 @@ cp -R ElementsCustomer Tests "$tmp/"
 cd "$tmp"
 ruby -rxcodeproj -e 'puts Xcodeproj::VERSION' || gem install xcodeproj --user-install -v 1.27.0 --no-document
 ruby Tests/AddUITests.rb
+cat Tests/CheckoutWalkthrough.swift >> Tests/Walkthrough.swift
 project=(-project ElementsCustomer.xcodeproj -scheme CaptureElements -configuration Debug -destination "id=$device" -derivedDataPath "$tmp/UICheck" -parallel-testing-enabled NO)
 xcodebuild build-for-testing "${project[@]}" -quiet
 xcrun simctl bootstatus "$device" -b

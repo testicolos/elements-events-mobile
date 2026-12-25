@@ -147,6 +147,7 @@ private final class EventBrowser: NSObject, ObservableObject, WKNavigationDelega
         }
         guard recovery.awaitingReturn == nil, !failed else { return }
         if terminated { recover(); return }
+        if returning && pollCount == 3 { pollCount = 0 }
         if returning, let host = view.superview as? BrowserSurface {
             host.resume(view)
         }
@@ -212,22 +213,28 @@ private final class EventBrowser: NSObject, ObservableObject, WKNavigationDelega
                 (() => {
                   const result = document.querySelector('main [data-payment-result]');
                   if (!result) return '';
-                  if (result.querySelector('form[data-ee-checkout-cancel]')) return 'canCancel';
+                  if (['checking','pending'].includes(result.dataset.paymentResult) &&
+                      result.querySelector('form[data-ee-checkout-cancel]')) return 'canCancel';
                   return result.dataset.paymentResult;
                 })()
                 """
             let state = try? await self.view.evaluateJavaScript(script, in: nil, contentWorld: .defaultClient) as? String
-            guard !Task.isCancelled, self.generation == token, self.foreground else { return }
+            guard !Task.isCancelled, self.generation == token, self.foreground, !self.offerCancellation else { return }
             if state == "canCancel", self.justReturned {
                 self.justReturned = false
                 self.offerCancellation = true
-            } else if (state == "pending" || state == "checking"), self.pollCount < 3 {
+            } else if (state == "pending" || state == "checking" || state == "canCancel"), self.pollCount < 3 {
                 self.pollCount += 1
                 try? await Task.sleep(for: .seconds(4 * self.pollCount))
                 guard !Task.isCancelled, self.generation == token, self.foreground, self.view.url == url else { return }
                 self.load(url)
             } else if state != "checking" && state != "pending" { self.justReturned = false }
         }
+    }
+
+    func viewPaymentStatus() {
+        offerCancellation = false
+        checkPaymentResult()
     }
 
     func cancelUnpaid() {
@@ -477,7 +484,7 @@ struct WebScreen: View {
         }
         .alert(arabic ? "العودة إلى السلة؟" : "Return to cart?", isPresented: $browser.offerCancellation) {
             Button(arabic ? "إلغاء الطلب غير المدفوع" : "Cancel unpaid checkout", role: .destructive) { browser.cancelUnpaid() }
-            Button(arabic ? "عرض الحالة" : "View status", role: .cancel) {}
+            Button(arabic ? "عرض الحالة" : "View status", role: .cancel) { browser.viewPaymentStatus() }
         } message: {
             Text(arabic ? "سنتحقق من الدفع مجدداً قبل إلغاء الطلب." : "Elements will recheck payment before releasing the reservation.")
         }

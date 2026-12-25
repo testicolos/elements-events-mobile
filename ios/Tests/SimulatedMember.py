@@ -21,10 +21,11 @@ replace('    static let web = URL(', '''    // The synthetic cookie is never ins
             for: LiveLinks.root).first
     }
     static let web = URL(''')
-replace('        let cookies = await webCookies()\n        return cookies.sorted', '''        if ProcessInfo.processInfo.arguments.contains("-TestMember") {
+cookie_read = ('try ' if 'let cookies = try await webCookies()\n        return cookies.sorted' in text else '') + 'await webCookies()'
+replace('        let cookies = ' + cookie_read + '\n        return cookies.sorted', '''        if ProcessInfo.processInfo.arguments.contains("-TestMember") {
             return name == "ee_ticketing_session" ? fakeSession : nil
         }
-        let cookies = await webCookies()
+        let cookies = ''' + cookie_read + '''
         return cookies.sorted''')
 replace('        var request = input', r'''        if ProcessInfo.processInfo.arguments.contains("-TestMember") {
             let url = input.url!
@@ -42,4 +43,82 @@ replace('        var request = input', r'''        if ProcessInfo.processInfo.ar
             return (Data(json.utf8),HTTPURLResponse(url:url,statusCode:200,httpVersion:nil,headerFields:nil)!)
         }
         var request = input''')
+source.write_text(text)
+
+# The test page contains no external links or resources. Even if submit
+# handling fails the CSP forbids any actual form submission.
+source = root / 'ElementsCustomer/EventBrowser.swift'
+text = source.read_text()
+replace('    private func start() {', r'''    let fixture = ProcessInfo.processInfo.arguments.contains("-TestCheckout")
+    private var handoffs = 0
+    private var reads = 0
+    private var inlinePage: URL?
+    private func renderFixture(_ url: URL) {
+        let body: String
+        if url.path.contains("payment-return") {
+            reads += 1
+            if handoffs == 2 {
+                body = #"<section data-payment-result="failed"><h1>Payment failed</h1><a href="checkout-fixture://open">Retry payment</a></section>"#
+            } else if handoffs == 3 && reads > 1 {
+                body = #"<section data-payment-result="paid"><h1>Payment successful</h1><p>One test ticket issued.</p></section>"#
+            } else {
+                body = """
+                <section data-payment-result="checking"><h1>Checking payment</h1>
+                <form method="post" action="/events/cart-checkout/1" data-ee-checkout-cancel
+                  onsubmit="event.preventDefault();location.href='checkout-fixture://restored'">
+                  <input type="hidden" name="outcome" value="cancel">
+                  <input type="hidden" name="csrf" value="fixture">
+                  <button>Return to cart</button>
+                </form></section>
+                """
+            }
+        } else {
+            body = "<h1>" + (handoffs == 0 ? "Cart" : "Cart restored") + "</h1><p>Doha evening</p><a href='checkout-fixture://open'>Open checkout</a>"
+        }
+        inlinePage = url
+        view.loadHTMLString("""
+            <!doctype html><meta name="viewport" content="width=device-width,initial-scale=1">
+            <meta http-equiv="Content-Security-Policy" content="default-src 'none'; form-action 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'">
+            <style>body{font:18px -apple-system;background:#121212;color:white;padding:24px}small{color:#bbb}a,button{display:block;color:white;background:#ba202c;padding:14px;border-radius:10px;text-align:center;font-size:17px;border:none}</style>
+            <main class="ee-main"><small>OFFLINE TEST • No payment</small>\(body)</main>
+            """, baseURL: url)
+    }
+
+    private func start() {''')
+replace('        view.load(URLRequest(url: url,', '''        if fixture { renderFixture(url); return }
+        view.load(URLRequest(url: url,''')
+replace('        guard let url = action.request.url else { decisionHandler(.cancel); return }', r'''        guard var url = action.request.url else { decisionHandler(.cancel); return }
+        if fixture {
+            if let page = inlinePage, action.navigationType == .other, action.request.httpMethod == "GET",
+               url == page || url.absoluteString == "about:blank" {
+                inlinePage = nil
+                decisionHandler(.allow) // WKWebView.loadHTMLString, no URLRequest
+                return
+            }
+            if url.absoluteString == "checkout-fixture://restored", handoffs == 1 {
+                decisionHandler(.cancel)
+                Task { @MainActor in self.load(LiveLinks.page("cart/")) }
+                return
+            }
+            guard url.absoluteString == "checkout-fixture://open", handoffs < 3 else {
+                decisionHandler(.cancel)
+                return
+            }
+            handoffs += 1
+            reads = 0
+            // Only a Swift value used by the real policy below. The WK request
+            // always uses the non-network test scheme and is cancelled.
+            url = URL(string: "https://api.skipcash.app/pay/00000000-0000-4000-8000-00000000000\(handoffs)")!
+        }''')
+replace('        guard response.isForMainFrame else', '''        if fixture { decisionHandler(response.response is HTTPURLResponse ? .cancel : .allow); return }
+        guard response.isForMainFrame else''')
+replace('                PaymentBrowser(payment: payment, presented: $browser.payment).ignoresSafeArea(edges: .bottom)', '''                if browser.fixture {
+                    Spacer()
+                    Text("Offline checkout fixture").font(.headline)
+                    Text("No funds, card or provider connection.").font(.footnote)
+                    Button("Fixture Done") { browser.payment = nil }.buttonStyle(.borderedProminent)
+                    Spacer()
+                } else {
+                    PaymentBrowser(payment: payment, presented: $browser.payment).ignoresSafeArea(edges: .bottom)
+                }''')
 source.write_text(text)
