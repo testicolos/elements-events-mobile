@@ -55,6 +55,11 @@ source.write_text(text)
 # handling fails the CSP forbids any actual form submission.
 source = root / 'ElementsCustomer/EventBrowser.swift'
 text = source.read_text()
+replace('        return await CheckoutPolicyClient.currentHost()', '''        if fixture {
+            return HostedCheckoutPolicy.approvedHost(on: LiveLinks.page("cart/"),
+                header: "default-src 'self'; form-action 'self' https://api.skipcash.app/pay/")
+        }
+        return await CheckoutPolicyClient.currentHost()''')
 replace('    private func start() {', r'''    let fixture = ProcessInfo.processInfo.arguments.contains("-TestCheckout")
     private var handoffs = 0
     private var reads = 0

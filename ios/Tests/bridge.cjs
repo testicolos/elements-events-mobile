@@ -1,10 +1,110 @@
 // npm install --no-save playwright && npx playwright install webkit
-// No network requests leave the browser. Synthetic markup reproduces the
+// Requests use browser stubs or isolated loopback fixtures. Synthetic markup reproduces the
 // production header, quantity preview and authenticated checkout controls.
 const {webkit} = require('playwright');
 const fs = require('node:fs');
 const path = require('node:path');
 const assert = require('node:assert/strict');
+const http = require('node:http');
+
+// WebKit cannot fulfill a 303 with Playwright's route.fulfill. Use two
+// loopback origins so WebKit handles the real cross-origin redirect itself.
+async function initialCheckout(browser, lang, bridge) {
+  const requests = [];
+  const servers = [];
+  const page = await browser.newPage({isMobile:true, hasTouch:true, serviceWorkers:'block',
+    viewport:{width:390,height:844}});
+  async function fixture(handler) {
+    const server = http.createServer(handler);
+    await new Promise((resolve, reject) => {
+      server.once('error', reject);
+      server.listen(0, '127.0.0.1', resolve);
+    });
+    servers.push(server);
+    return 'http://127.0.0.1:' + server.address().port;
+  }
+  try {
+    const hostedPath = '/pay/00000000-0000-4000-8000-000000000001';
+    const hosted = await fixture(async (req, res) => {
+      let body = '';
+      for await (const chunk of req) body += chunk;
+      requests.push(['hosted', req.method, req.url, body, req.headers.cookie]);
+      res.writeHead(200, {'Content-Type':'text/html'}).end('<main>Hosted fixture</main>');
+    }) + hostedPath;
+    const cartPath = '/events/cart/';
+    const arabic = lang === 'ar';
+    const html = `<!doctype html><html lang="${lang}" dir="${arabic?'rtl':'ltr'}">
+      <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><main class="ee-main">
+      <form method="post" action="${cartPath}" data-ee-payment-submit data-ee-payment-hosted>
+        <input type="hidden" name="intent" value="checkout">
+        <input type="hidden" name="csrf" value="fixture">
+        <input type="hidden" name="request_key" value="one">
+        <input type="hidden" name="event_terms_versions[7]" value="2">
+        <input type="checkbox" name="event_terms_accepted" value="1" hidden>
+        <button name="confirm_order" value="1" data-ee-terms-pay>${arabic?'ادفع':'Pay'}</button>
+        <dialog><button type="button" id="cancel">${arabic?'إلغاء':'Cancel'}</button>
+          <button type="button" id="accept">${arabic?'أوافق':'Accept'}</button></dialog>
+      </form></main></html>`;
+    const origin = await fixture(async (req, res) => {
+      if (req.url !== cartPath) return res.writeHead(404).end();
+      if (req.method === 'GET') return res.writeHead(200, {'Content-Type':'text/html'}).end(html);
+      let body = '';
+      for await (const chunk of req) body += chunk;
+      requests.push(['cart', req.method, req.url, Object.fromEntries(new URLSearchParams(body))]);
+      res.writeHead(303, {Location:hosted}).end();
+    });
+    const cart = origin + cartPath;
+    await page.route('**/*', route => [cart, hosted].includes(route.request().url())
+      ? route.continue() : route.abort());
+    await page.goto(cart);
+    // Simulate the terms gate, including a second submit before WebKit
+    // navigates. The window listener sees the bridge's final decision.
+    await page.evaluate(() => {
+      const form = document.querySelector('form');
+      const dialog = document.querySelector('dialog');
+      const accepted = form.elements.event_terms_accepted;
+      form.addEventListener('submit', e => {
+        if (!accepted.checked) {
+          e.preventDefault();
+          dialog.showModal();
+        }
+      }, true);
+      document.querySelector('#cancel').onclick = () => dialog.close();
+      document.querySelector('#accept').onclick = () => {
+        dialog.close();
+        accepted.checked = true;
+        form.requestSubmit(form.elements.confirm_order);
+        form.requestSubmit(form.elements.confirm_order);
+      };
+      window.prevented = [];
+      window.addEventListener('submit', e => window.prevented.push(e.defaultPrevented));
+    });
+    await page.evaluate(bridge.replace("'https://elements.com.qa'", JSON.stringify(origin)));
+    await page.locator('[data-ee-terms-pay]').click({timeout:3000});
+    await page.locator('#cancel').click({timeout:3000});
+    assert.deepEqual(requests, []);
+    await page.locator('[data-ee-terms-pay]').click({timeout:3000});
+    assert.equal(await page.locator('dialog').isVisible(), true);
+    assert.deepEqual(requests, []);
+    const redirect = page.waitForResponse(r => r.url() === cart && r.status() === 303, {timeout:5000});
+    const decisions = await page.evaluate(() => {
+      document.querySelector('#accept').click();
+      return window.prevented;
+    });
+    assert.deepEqual(decisions, [true,true,false,true]);
+    assert.equal((await redirect).headers().location, hosted);
+    await page.waitForURL(hosted, {timeout:5000});
+    assert.deepEqual(requests, [
+      ['cart','POST',cartPath,{intent:'checkout', csrf:'fixture', request_key:'one',
+        'event_terms_versions[7]':'2', event_terms_accepted:'1', confirm_order:'1'}],
+      ['hosted','GET',hostedPath,'',undefined]
+    ]);
+    console.log('PASS',lang,'terms cancelled then accepted, one confirmed cart POST, duplicate blocked, 303 to one hosted GET');
+  } finally {
+    await page.close();
+    for (const server of servers) server.close();
+  }
+}
 (async () => {
   const browser = await webkit.launch();
   try {
@@ -57,6 +157,7 @@ const assert = require('node:assert/strict');
       }
       console.log('PASS',lang,'trusted origin, hidden live header, embedded OAuth removed, add, change, remove, empty, >99, repeated submit blocked');
       await page.close();
+      await initialCheckout(browser, lang, bridge);
     }
   } finally { await browser.close(); }
 })().catch(e=>{console.error(e);process.exitCode=1});

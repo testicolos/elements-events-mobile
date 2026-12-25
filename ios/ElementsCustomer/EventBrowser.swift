@@ -2,6 +2,34 @@ import SwiftUI
 import SafariServices
 import WebKit
 
+// A retry or return page may lack the cart CSP. Read just the live cart
+// headers without sharing a session, following redirects or posting an order.
+private final class CheckoutPolicyClient: NSObject, URLSessionTaskDelegate {
+    func urlSession(_ session: URLSession, task: URLSessionTask,
+                    willPerformHTTPRedirection response: HTTPURLResponse, newRequest request: URLRequest,
+                    completionHandler: @escaping (URLRequest?) -> Void) {
+        completionHandler(nil)
+    }
+
+    static func currentHost() async -> String? {
+        let config = URLSessionConfiguration.ephemeral
+        config.urlCache = nil
+        config.httpCookieStorage = nil
+        config.httpShouldSetCookies = false
+        config.urlCredentialStorage = nil
+        config.timeoutIntervalForResource = 8
+        let client = URLSession(configuration: config, delegate: CheckoutPolicyClient(), delegateQueue: nil)
+        defer { client.invalidateAndCancel() }
+        let url = LiveLinks.page("cart/")
+        var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 6)
+        request.httpMethod = "HEAD"
+        guard let (_, response) = try? await client.data(for: request),
+              let http = response as? HTTPURLResponse, http.url == url,
+              [200, 302, 303].contains(http.statusCode) else { return nil }
+        return HostedCheckoutPolicy.approvedHost(on: url, header: http.value(forHTTPHeaderField: "Content-Security-Policy"))
+    }
+}
+
 private struct HostedPayment: Identifiable {
     let id = UUID()
     let url: URL
@@ -42,7 +70,11 @@ private final class EventBrowser: NSObject, ObservableObject, WKNavigationDelega
     private var timeout: Task<Void, Never>?
     private var poll: Task<Void, Never>?
     private var pollCount = 0
-    private var justReturned = false
+    private var policyCheck: Task<Void, Never>?
+    private var pendingCheckout: PendingCheckout?
+    private var checkoutPolicy: (page: URL, host: String, received: Date)?
+    private var returnedAttempt: UUID?
+    private var offeredAttempt: UUID?
     private var restoreOffset: CGPoint?
 
     init(initial: URL, arabic: Bool, session: CustomerSession) {
@@ -79,7 +111,18 @@ private final class EventBrowser: NSObject, ObservableObject, WKNavigationDelega
         load(initial)
     }
 
+    private func approvedCheckoutHost() async -> String? {
+        if let source = pendingCheckout?.source, let policy = checkoutPolicy,
+           policy.page.path == source.path, Date().timeIntervalSince(policy.received) < 60 {
+            return policy.host
+        }
+        return await CheckoutPolicyClient.currentHost()
+    }
+
     private func start() {
+        policyCheck?.cancel()
+        pendingCheckout = nil
+        policyCheck = nil
         generation &+= 1
         check?.cancel()
         poll?.cancel()
@@ -126,7 +169,9 @@ private final class EventBrowser: NSObject, ObservableObject, WKNavigationDelega
         guard let status = recovery.takeReturn() else { return }
         terminated = false
         pollCount = 0
-        justReturned = true
+        returnedAttempt = LiveLinks.returnID(status)
+        offeredAttempt = nil
+        offerCancellation = false
         load(LiveLinks.localized(status, arabic: arabic))
     }
 
@@ -137,15 +182,54 @@ private final class EventBrowser: NSObject, ObservableObject, WKNavigationDelega
         failed = failure
     }
 
+    private func validateCheckout() {
+        guard foreground, policyCheck == nil, let candidate = pendingCheckout else { return }
+        guard candidate.canValidate(active: foreground, generation: generation, submission: recovery.submission) else {
+            pendingCheckout = nil
+            end(failure: true)
+            return
+        }
+        policyCheck = Task { [weak self] in
+            guard !Task.isCancelled, self?.foreground == true else { return }
+            let approved = await self?.approvedCheckoutHost()
+            guard !Task.isCancelled, let self, self.pendingCheckout == candidate else { return }
+            self.policyCheck = nil
+            guard self.foreground else { return }
+            self.pendingCheckout = nil
+            guard candidate.canValidate(active: self.foreground, generation: self.generation,
+                                        submission: self.recovery.submission),
+                  self.payment == nil, self.recovery.awaitingReturn == nil else {
+                self.end(failure: true)
+                return
+            }
+            guard let approved, self.recovery.beginPayment(candidate.url, approvedHost: approved,
+                                                            origin: candidate.source) else {
+                // A host mismatch goes back to order history. An unavailable
+                // policy can offer a fresh authenticated Elements status GET.
+                self.recovery.rejectPayment(from: candidate.source, candidate: approved == nil ? candidate.url : nil)
+                self.end(failure: true)
+                return
+            }
+            self.end()
+            self.payment = HostedPayment(url: candidate.url)
+        }
+    }
+
     func sceneChanged(active: Bool) {
         let returning = !foreground && active
         foreground = active
         check?.cancel()
         guard active else {
+            checkoutPolicy = nil
+            // Keep the unapproved candidate in memory only. Fetch fresh
+            // policy on resume, never present Safari while inactive.
+            policyCheck?.cancel()
+            policyCheck = nil
             restoreOffset = view.scrollView.contentOffset
             return
         }
-        guard recovery.awaitingReturn == nil, !failed else { return }
+        if pendingCheckout != nil { validateCheckout(); return }
+        guard policyCheck == nil, recovery.awaitingReturn == nil, !failed else { return }
         if terminated { recover(); return }
         if returning && pollCount == 3 { pollCount = 0 }
         if returning, let host = view.superview as? BrowserSurface {
@@ -203,8 +287,11 @@ private final class EventBrowser: NSObject, ObservableObject, WKNavigationDelega
     }
 
     private func checkPaymentResult() {
-        guard let url = view.url, LiveLinks.isCustomerPage(url), ["/events/payment-return","/events/payment-return/"].contains(url.path),
-              foreground, !busy, recovery.awaitingReturn == nil else { return }
+        guard foreground, !busy, recovery.awaitingReturn == nil else { return }
+        guard let url = view.url, let attempt = returnedAttempt, LiveLinks.returnID(url) == attempt else {
+            clearPaymentReturn()
+            return
+        }
         let token = generation
         poll?.cancel()
         poll = Task { [weak self] in
@@ -219,17 +306,28 @@ private final class EventBrowser: NSObject, ObservableObject, WKNavigationDelega
                 })()
                 """
             let state = try? await self.view.evaluateJavaScript(script, in: nil, contentWorld: .defaultClient) as? String
-            guard !Task.isCancelled, self.generation == token, self.foreground, !self.offerCancellation else { return }
-            if state == "canCancel", self.justReturned {
-                self.justReturned = false
+            guard !Task.isCancelled, self.generation == token, self.foreground, !self.offerCancellation,
+                  self.view.url == url, self.returnedAttempt == attempt else { return }
+            if state == "canCancel", self.offeredAttempt != attempt {
+                self.offeredAttempt = attempt
                 self.offerCancellation = true
             } else if (state == "pending" || state == "checking" || state == "canCancel"), self.pollCount < 3 {
                 self.pollCount += 1
                 try? await Task.sleep(for: .seconds(4 * self.pollCount))
                 guard !Task.isCancelled, self.generation == token, self.foreground, self.view.url == url else { return }
                 self.load(url)
-            } else if state != "checking" && state != "pending" { self.justReturned = false }
+            } else if state != "checking" && state != "pending" && state != "canCancel" {
+                self.clearPaymentReturn()
+            }
         }
+    }
+
+    private func clearPaymentReturn() {
+        poll?.cancel()
+        pollCount = 0
+        returnedAttempt = nil
+        offeredAttempt = nil
+        offerCancellation = false
     }
 
     func viewPaymentStatus() {
@@ -238,14 +336,22 @@ private final class EventBrowser: NSObject, ObservableObject, WKNavigationDelega
     }
 
     func cancelUnpaid() {
-        guard let page = view.url, LiveLinks.isCustomerPage(page), ["/events/payment-return","/events/payment-return/"].contains(page.path),
+        guard let page = view.url, let attempt = offeredAttempt, returnedAttempt == attempt,
+              LiveLinks.returnID(page) == attempt, foreground, !view.isLoading,
               recovery.awaitingReturn == nil, !busy else { return }
+        clearPaymentReturn()
         // Use only the authenticated, CSRF-bound form that Elements offers
         // after checking this attempt. The server rechecks before release.
         let script = #"""
           (() => {
-            const form = document.querySelector('main [data-payment-result] form[data-ee-checkout-cancel]');
-            if (!form || form.method !== 'post' || form.elements.outcome?.value !== 'cancel') return;
+            const current = new URL(location.href);
+            const ids = current.searchParams.getAll('id');
+            if (ids.length !== 1 || ids[0].toUpperCase() !== '\#(attempt.uuidString)' ||
+                current.searchParams.has('paymentId')) return;
+            const result = document.querySelector('main [data-payment-result]');
+            if (!['checking','pending'].includes(result?.dataset.paymentResult)) return;
+            const form = result.querySelector('form[data-ee-checkout-cancel]');
+            if (!form || form.method !== 'post' || !form.elements.csrf?.value || form.elements.outcome?.value !== 'cancel') return;
             const url = new URL(form.action);
             if (url.origin === location.origin && /^\/events\/cart-checkout\/[1-9][0-9]*\/?$/.test(url.pathname))
               form.requestSubmit();
@@ -270,19 +376,28 @@ private final class EventBrowser: NSObject, ObservableObject, WKNavigationDelega
             let frameURL = action.sourceFrame.request.url.flatMap { LiveLinks.isCustomerPage($0) ? $0 : nil }
             let source = recovery.submission ?? frameURL ?? webView.url
             decisionHandler(.cancel)
-            if get, action.sourceFrame.isMainFrame,
-               payment == nil, recovery.beginPayment(url, origin: source) {
-                end()
-                payment = HostedPayment(url: url)
-            } else if clicked && get && (LiveLinks.external(url) || LiveLinks.isShareMessage(url, from: webView.url)) {
+            if clicked && get && (LiveLinks.external(url) || LiveLinks.isShareMessage(url, from: webView.url)) {
                 UIApplication.shared.open(url)
-            } else if url.host == "api.skipcash.app", recovery.awaitingReturn == nil {
+                return
+            }
+            guard get, action.sourceFrame.isMainFrame, payment == nil,
+                  recovery.awaitingReturn == nil, pendingCheckout == nil, policyCheck == nil, url.scheme == "https",
+                  url.path.hasPrefix("/pay/"), let source, LiveLinks.isCustomerPage(source) else { return }
+            guard LiveLinks.checkoutRecoveryPage(for: url, from: source) != nil else {
                 recovery.rejectPayment(from: source)
                 end(failure: true)
+                return
             }
+            pendingCheckout = PendingCheckout(url: url, source: source, submission: recovery.submission,
+                                              generation: generation)
+            busy = true
+            check?.cancel()
+            poll?.cancel()
+            timeout?.cancel()
+            validateCheckout()
             return
         }
-        guard recovery.awaitingReturn == nil else { decisionHandler(.cancel); return }
+        guard recovery.awaitingReturn == nil, pendingCheckout == nil, policyCheck == nil else { decisionHandler(.cancel); return }
         if get && LiveLinks.isCatalog(url) && (clicked || action.navigationType == .other) {
             decisionHandler(.cancel)
             catalogRequested = true
@@ -301,7 +416,9 @@ private final class EventBrowser: NSObject, ObservableObject, WKNavigationDelega
                 return
             }
             back = false
-            justReturned = false
+            clearPaymentReturn()
+        } else if let attempt = returnedAttempt, LiveLinks.returnID(url) != attempt {
+            clearPaymentReturn()
         }
         recovery.navigate(url, get: get)
         decisionHandler(.allow)
@@ -316,6 +433,11 @@ private final class EventBrowser: NSObject, ObservableObject, WKNavigationDelega
             decisionHandler(.cancel)
             return
         }
+        checkoutPolicy = nil
+        if http.statusCode == 200, let host = HostedCheckoutPolicy.approvedHost(
+            on: url, header: http.value(forHTTPHeaderField: "Content-Security-Policy")) {
+            checkoutPolicy = (url, host, Date())
+        }
         // Keep the server's form validation and customer-facing 4xx messages visible.
         decisionHandler(.allow)
     }
@@ -324,6 +446,7 @@ private final class EventBrowser: NSObject, ObservableObject, WKNavigationDelega
         start()
     }
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+        guard pendingCheckout == nil else { return }
         recovery.finish(webView.url)
         if recoveryCount > 0, let point = restoreOffset {
             webView.scrollView.setContentOffset(point, animated: false)
@@ -335,6 +458,13 @@ private final class EventBrowser: NSObject, ObservableObject, WKNavigationDelega
         checkPaymentResult()
     }
     func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
+        checkoutPolicy = nil
+        policyCheck?.cancel()
+        policyCheck = nil
+        if let candidate = pendingCheckout {
+            recovery.rejectPayment(from: candidate.source, candidate: candidate.url)
+            pendingCheckout = nil
+        }
         terminated = true
         generation &+= 1
         timeout?.cancel()
@@ -342,9 +472,11 @@ private final class EventBrowser: NSObject, ObservableObject, WKNavigationDelega
         recover()
     }
     func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
+        guard pendingCheckout == nil else { return }
         if (error as? URLError)?.code != .cancelled && (error as NSError).code != 102 { end(failure: true) }
     }
     func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
+        guard pendingCheckout == nil else { return }
         if (error as? URLError)?.code != .cancelled { end(failure: true) }
     }
 }
@@ -489,7 +621,7 @@ struct WebScreen: View {
             Text(arabic ? "سنتحقق من الدفع مجدداً قبل إلغاء الطلب." : "Elements will recheck payment before releasing the reservation.")
         }
         .onReceive(NotificationCenter.default.publisher(for: UIApplication.didBecomeActiveNotification)) { _ in
-            browser.sceneChanged(active: true)
+            if phase == .active { browser.sceneChanged(active: true) }
         }
         .onChange(of: browser.catalogRequested) { _, requested in
             if requested { showEvents(); dismiss() }

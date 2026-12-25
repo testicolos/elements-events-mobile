@@ -24,6 +24,17 @@ struct CartSummary: Decodable {
     }
 }
 
+struct PendingCheckout: Equatable {
+    let url: URL
+    let source: URL
+    let submission: URL?
+    let generation: Int
+
+    func canValidate(active: Bool, generation: Int, submission: URL?) -> Bool {
+        active && generation == self.generation && submission == self.submission
+    }
+}
+
 struct BrowserRecovery {
     private(set) var safePage: URL
     private(set) var submission: URL?
@@ -51,9 +62,9 @@ struct BrowserRecovery {
         if submission == nil || url.path != submission?.path { safePage = url }
     }
 
-    mutating func beginPayment(_ url: URL, origin: URL?) -> Bool {
+    mutating func beginPayment(_ url: URL, approvedHost: String, origin: URL?) -> Bool {
         guard awaitingReturn == nil,
-              let status = LiveLinks.paymentStatus(for: url, from: submission ?? origin) else { return false }
+              let status = LiveLinks.paymentStatus(approvedHost: approvedHost, for: url, from: submission ?? origin) else { return false }
         awaitingReturn = status
         safePage = status
         submission = nil
@@ -73,8 +84,10 @@ struct BrowserRecovery {
         mayGoBack = false
     }
 
-    mutating func rejectPayment(from origin: URL?) {
+    mutating func rejectPayment(from origin: URL?, candidate: URL? = nil) {
         guard awaitingReturn == nil else { return }
-        reset(to: LiveLinks.recoveryPage(for: submission ?? origin ?? LiveLinks.root))
+        let source = submission ?? origin ?? LiveLinks.root
+        let status = candidate.flatMap { LiveLinks.checkoutRecoveryPage(for: $0, from: source) }
+        reset(to: status ?? LiveLinks.recoveryPage(for: source))
     }
 }
