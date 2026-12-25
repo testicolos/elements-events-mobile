@@ -1,8 +1,8 @@
 # Elements Events for iPhone
 
-**Release candidate 1.0.1 (8) · Shiptavio · Hold for verification**
+**Release candidate 1.0.1 (9) · Shiptavio · Hold for verification**
 
-This is an update to the existing Elements Events iPhone listing. Keep `com.shiptavio.elements`, the original signing organization and the shared `ElementsCustomer` scheme. The baseline in GitHub is 1.0.0 (3). Verify the last uploaded build in App Store Connect before signing. Increase both target configurations together if build 8 is already in use. Do not create a new listing or App ID.
+This is an update to the existing Elements Events iPhone listing. Keep `com.shiptavio.elements`, the original signing organization and the shared `ElementsCustomer` scheme. The baseline in GitHub is 1.0.0 (3). Verify the last uploaded build in App Store Connect before signing. Increase both target configurations together if build 9 is already in use. Do not create a new listing or App ID.
 
 ## Build on a Mac
 

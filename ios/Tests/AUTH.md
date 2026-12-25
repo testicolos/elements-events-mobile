@@ -1,6 +1,6 @@
 # Elements Events · Sign in with Google and Apple
 
-The Release and Debug candidates show both options on the signed-out Account, Sign in and Register screens. Account shortcuts open the normal sign-in screen and request a single provider authorization once WebKit is attached. No sign-in sheet opens just by viewing a page.
+The Release and Debug candidates anchor both options above the tab bar on the signed-out Account screen and below the scrolling form on Sign in and Register. Check that the last field remains reachable with the keyboard and in Arabic. Account shortcuts open the normal sign-in screen and request a single provider authorization once WebKit is attached. No sign-in sheet opens just by viewing a page.
 
 **Do not submit before verification.** Shiptavio must enable Sign in with Apple on the existing App ID and refresh profiles. A re-signed BrowserStack installation can lack this entitlement. Use a signed physical device for approval. The private Apple backend requires separate installation and secure configuration. When unavailable the app must show a localized error and leave password sign-in accessible.
 

@@ -365,13 +365,6 @@ private struct AccountLinks: View {
                     row("Register", "إنشاء حساب", "person.badge.plus", "register/")
                 }
             }
-            if !session.signedIn {
-                Section {
-                    SignInChoices(arabic: arabic, choose: choose)
-                        .listRowInsets(EdgeInsets(top: 0, leading: 0, bottom: 0, trailing: 0))
-                        .listRowBackground(Color.clear)
-                }
-            }
             if session.signedIn && BoothPush.configured && (session.booths.pushAvailable || boothPush.enabled) {
                 Section {
                     Button {
@@ -446,6 +439,14 @@ private struct AccountLinks: View {
                          : "Enter the code sent to your email and confirm permanent deletion. Deletion is immediate unless you have wallet credit, active tickets or bookings, or a pending payment or refund. Your account stays active during staff review.")
                         .fixedSize(horizontal: false, vertical: true)
                 }
+            }
+        }
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            if !session.signedIn {
+                SignInChoices(arabic: arabic, choose: choose)
+                    .padding(.horizontal, 20)
+                    .padding(.vertical, 8)
+                    .background(Color.black)
             }
         }
         // List reuses UIKit cells, including the prior language's text

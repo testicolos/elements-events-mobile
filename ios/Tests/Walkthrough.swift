@@ -139,6 +139,14 @@ final class Walkthrough: XCTestCase {
         XCTAssertTrue(apple.isEnabled && google.isEnabled)
         XCTAssertGreaterThanOrEqual(apple.frame.height, 44)
         XCTAssertGreaterThanOrEqual(google.frame.height, 44)
+        XCTAssertGreaterThan(apple.frame.minY, app.frame.midY, "Sign-in options should be in the bottom half")
+        XCTAssertGreaterThanOrEqual(google.frame.minY, apple.frame.maxY - 1)
+        XCTAssertLessThanOrEqual(google.frame.maxY, app.frame.maxY + 1)
+        XCTAssertTrue(apple.isHittable && google.isHittable, "Sign-in options must be reachable")
+        let form = app.webViews.firstMatch
+        if form.exists {
+            XCTAssertLessThanOrEqual(form.frame.maxY, apple.frame.minY + 1, "Do not cover the website form")
+        }
     }
 
     func testLaunchCurtain() {
@@ -327,7 +335,7 @@ final class Walkthrough: XCTestCase {
         }
         event.tap()
         let add = app.buttons["calendar.event"].firstMatch
-        XCTAssertTrue(add.waitForExistence(timeout: 22))
+        XCTAssertTrue(add.waitForExistence(timeout: 50), "Public event metadata did not produce the calendar control")
         capture("10-Event")
         resume(app)
         XCTAssertTrue(add.waitForExistence(timeout: 25), "Add to Calendar unavailable after reopening event")

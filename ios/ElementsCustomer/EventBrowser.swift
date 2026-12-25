@@ -36,16 +36,21 @@ private struct HostedPayment: Identifiable {
 }
 
 @MainActor
-private final class CartMessage: NSObject, WKScriptMessageHandler {
+private final class CustomerMessage: NSObject, WKScriptMessageHandler {
     weak var session: CustomerSession?
+    weak var browser: EventBrowser?
     weak var view: WKWebView?
     func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
         guard message.frameInfo.isMainFrame, message.webView === view,
               message.frameInfo.securityOrigin.protocol == "https",
               message.frameInfo.securityOrigin.host == "elements.com.qa",
               let page = message.frameInfo.request.url, LiveLinks.isCustomerPage(page),
-              page.path == view?.url?.path, let count = message.body as? Int else { return }
-        session?.observeCart(count)
+              page.path == view?.url?.path else { return }
+        if message.name == "elementsReady", page == view?.url, let kind = message.body as? String {
+            browser?.documentReady(kind, at: page)
+        } else if message.name == "elementsCart", let count = message.body as? Int {
+            session?.observeCart(count)
+        }
     }
 }
 
@@ -58,6 +63,8 @@ private final class EventBrowser: NSObject, ObservableObject, WKNavigationDelega
     @Published private(set) var back = false
     @Published private(set) var failed = false
     @Published private(set) var pageRevision = 0
+    @Published private(set) var eventReady = false
+    private(set) var documentRevision = 0
     @Published var offerCancellation = false
     @Published private(set) var waitingForResult = false
     @Published private(set) var outcome: PaymentOutcome?
@@ -90,8 +97,9 @@ private final class EventBrowser: NSObject, ObservableObject, WKNavigationDelega
         config.websiteDataStore = WKHTTPCookieStore.customerData
         config.allowsInlineMediaPlayback = true
         config.applicationNameForUserAgent = "ElementsCustomer/1.0.1"
-        let bridge = CartMessage()
+        let bridge = CustomerMessage()
         bridge.session = session
+        config.userContentController.add(bridge, contentWorld: .defaultClient, name: "elementsReady")
         config.userContentController.add(bridge, contentWorld: .defaultClient, name: "elementsCart")
         if let resource = Bundle.main.url(forResource: "CustomerBridge", withExtension: "js"),
            let script = try? String(contentsOf: resource, encoding: .utf8) {
@@ -107,6 +115,7 @@ private final class EventBrowser: NSObject, ObservableObject, WKNavigationDelega
         view = WKWebView(frame: .zero, configuration: config)
         super.init()
         bridge.view = view
+        bridge.browser = self
         view.navigationDelegate = self
         view.isOpaque = true
         view.backgroundColor = .black
@@ -139,6 +148,12 @@ private final class EventBrowser: NSObject, ObservableObject, WKNavigationDelega
             try? await Task.sleep(for: .seconds(35))
             guard !Task.isCancelled, let self, self.busy, self.generation == token,
                   self.foreground, self.recovery.awaitingReturn == nil else { return }
+            // Keep a complete public event document (and any open Calendar
+            // sheet) usable if only its media is still loading.
+            if self.eventReady && !self.waitingForResult && self.pendingCheckout == nil {
+                self.end()
+                return
+            }
             self.view.stopLoading()
             self.end(failure: true)
         }
@@ -321,8 +336,19 @@ private final class EventBrowser: NSObject, ObservableObject, WKNavigationDelega
         load(target)
     }
 
-    private func checkPaymentResult() {
-        guard foreground, !busy, recovery.awaitingReturn == nil else { return }
+    func documentReady(_ kind: String, at page: URL) {
+        guard busy, !failed, !terminated, pendingCheckout == nil, payment == nil,
+              recovery.awaitingReturn == nil, page == view.url else { return }
+        if kind == "event", !waitingForResult, LiveLinks.returnID(page) == nil {
+            eventReady = true
+        } else if kind == "result", waitingForResult, let original = activePayment,
+                  returnedAttempt == original, LiveLinks.returnID(page) == original {
+            checkPaymentResult(early: true)
+        }
+    }
+
+    private func checkPaymentResult(early: Bool = false) {
+        guard foreground, (!busy || early), recovery.awaitingReturn == nil else { return }
         guard let url = view.url, let attempt = returnedAttempt, LiveLinks.returnID(url) == attempt else {
             clearPaymentReturn()
             return
@@ -356,6 +382,9 @@ private final class EventBrowser: NSObject, ObservableObject, WKNavigationDelega
                   self.view.url == url, self.returnedAttempt == attempt else { return }
             let decision = CheckoutPresentation.resolve(state, userClosed: self.userClosedCheckout,
                                                         alreadyOffered: self.offeredAttempt == attempt)
+            // An early read can only show a final result. Wait for normal
+            // navigation completion before polling or offering cancellation.
+            if early && decision != .finished { return }
             switch decision {
             case .askBeforeCancelling:
                 self.offeredAttempt = attempt
@@ -369,6 +398,7 @@ private final class EventBrowser: NSObject, ObservableObject, WKNavigationDelega
                       self.returnedAttempt == attempt, self.view.url == url, !self.busy else { return }
                 self.load(url)
             case .finished:
+                if early { self.end() }
                 if state == "failed" { self.blockedAttempt = attempt }
                 self.outcome = PaymentOutcome.verified(state, original: self.activePayment, document: url)
                 self.clearPaymentReturn()
@@ -520,6 +550,8 @@ private final class EventBrowser: NSObject, ObservableObject, WKNavigationDelega
     }
 
     func webView(_ webView: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) {
+        documentRevision &+= 1
+        eventReady = false
         start()
     }
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
@@ -589,7 +621,14 @@ private struct WebContent: UIViewRepresentable {
         host.attach(view)
         return host
     }
-    func updateUIView(_ uiView: BrowserSurface, context: Context) {}
+    let covered: Bool
+    func updateUIView(_ uiView: BrowserSurface, context: Context) {
+        // WKWebView publishes a separate accessibility tree. A native
+        // overlay must conceal both trees without destroying the session.
+        uiView.accessibilityElementsHidden = covered
+        view.accessibilityElementsHidden = covered
+        uiView.isHidden = covered
+    }
 }
 
 // SkipCash and issuer pages never receive the customer cookie jar, the
@@ -655,10 +694,10 @@ private final class CheckoutNavigation: NSObject, WKNavigationDelegate, WKUIDele
         windows.removeAll()
     }
 
-    private func complete() {
+    private func complete(returned: Bool = true) {
         guard !finished else { return }
         finished = true
-        finish(payment.id, true)
+        finish(payment.id, returned)
     }
 
     private func allowed(_ url: URL) -> Bool {
@@ -712,20 +751,20 @@ private final class CheckoutNavigation: NSObject, WKNavigationDelegate, WKUIDele
 
     func webViewDidClose(_ webView: WKWebView) {
         guard !finished else { return }
-        if webView === windows.first { complete(); return }
+        if webView === windows.first { complete(returned: false); return }
         windows.removeAll { $0 === webView }
         webView.removeFromSuperview()
         host.wrappedValue = windows.last?.url?.host ?? payment.url.host ?? ""
     }
 
-    func webViewWebContentProcessDidTerminate(_ webView: WKWebView) { complete() }
+    func webViewWebContentProcessDidTerminate(_ webView: WKWebView) { complete(returned: false) }
 
     func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
-        if (error as? URLError)?.code != .cancelled && (error as NSError).code != 102 { complete() }
+        if (error as? URLError)?.code != .cancelled && (error as NSError).code != 102 { complete(returned: false) }
     }
 
     func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
-        if (error as? URLError)?.code != .cancelled { complete() }
+        if (error as? URLError)?.code != .cancelled { complete(returned: false) }
     }
 }
 
@@ -793,9 +832,9 @@ struct WebScreen: View {
                 Text(arabic ? "إليمنتس" : "Elements").font(.headline)
                     .lineLimit(1).minimumScaleFactor(0.65)
                 Spacer(minLength: 0)
-                if !browser.waitingForResult && !browser.busy && !browser.failed {
+                if !browser.waitingForResult && (!browser.busy || browser.eventReady) && !browser.failed {
                     EventCalendarButton(webView: browser.view, arabic: arabic)
-                        .id(browser.pageRevision)
+                        .id(browser.documentRevision)
                 }
                 CartButton(session: session, arabic: arabic) {
                     browser.load(LiveLinks.localized(LiveLinks.page("cart/"), arabic: arabic))
@@ -808,12 +847,6 @@ struct WebScreen: View {
                 }.disabled(browser.busy || browser.waitingForResult)
             }.tint(.white).padding(.horizontal, 6).disabled(authenticating)
             Divider()
-            if !browser.waitingForResult && !browser.busy && !browser.failed && (!session.signedIn || authenticating) {
-                AuthOptions(browser: browser.view, arabic: arabic, authenticating: $authenticating, initialChoice: $initialChoice, didSignIn: { resumeCart in
-                    browser.didAuthenticate(resumeCart: resumeCart)
-                    Task { await session.refresh() }
-                }).id(browser.pageRevision)
-            }
             if browser.failed {
                 ContentUnavailableView {
                     Label(arabic ? "تعذر فتح الصفحة" : "Page unavailable", systemImage: "wifi.exclamationmark")
@@ -824,7 +857,8 @@ struct WebScreen: View {
                     Button(arabic ? "الطلبات" : "Order history") { browser.load(LiveLinks.localized(LiveLinks.page("order-history/"), arabic: arabic)) }
                 }
             } else {
-                WebContent(view: browser.view).frame(maxWidth: .infinity, maxHeight: .infinity)
+                WebContent(view: browser.view, covered: showingResult)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
                     .accessibilityHidden(browser.waitingForResult || authenticating)
                     .allowsHitTesting(!browser.waitingForResult && !authenticating)
                     .overlay {
@@ -832,6 +866,17 @@ struct WebScreen: View {
                             ProgressView(arabic ? "جارٍ التحميل" : "Loading").padding(24)
                         }
                     }
+            }
+            // Keep providers below the flexible, scrolling form. The stack
+            // accounts for the keyboard and the home indicator on its own.
+            if !browser.waitingForResult && !browser.busy && !browser.failed && (!session.signedIn || authenticating) {
+                AuthOptions(browser: browser.view, arabic: arabic, authenticating: $authenticating, initialChoice: $initialChoice, didSignIn: { resumeCart in
+                    browser.didAuthenticate(resumeCart: resumeCart)
+                    Task { await session.refresh() }
+                })
+                .id(browser.pageRevision)
+                .fixedSize(horizontal: false, vertical: true)
+                .layoutPriority(1)
             }
         }
         .background(.black)
