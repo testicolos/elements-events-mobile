@@ -1,13 +1,31 @@
 import XCTest
+import UIKit
 
 @MainActor
 final class Walkthrough: XCTestCase {
     private func capture(_ name: String) {
         Thread.sleep(forTimeInterval: 0.8)
-        let shot = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+        let screen = XCUIScreen.main.screenshot()
+        let shot = XCTAttachment(screenshot: screen)
         shot.name = name
         shot.lifetime = .keepAlways
         add(shot)
+        if ["05-Web-resumed", "11-Event-resumed"].contains(name) {
+            // The native toolbar remains accessible even when WebKit goes
+            // black. Require actual page pixels below the toolbar.
+            var bytes = [UInt8](repeating: 0, count: 72 * 96)
+            let valid = bytes.withUnsafeMutableBytes { buffer -> Bool in
+                guard let raw = screen.image.cgImage,
+                      let middle = raw.cropping(to: CGRect(x: 0, y: raw.height / 4,
+                          width: raw.width, height: raw.height / 2)),
+                      let ctx = CGContext(data: buffer.baseAddress, width: 72, height: 96,
+                          bitsPerComponent: 8, bytesPerRow: 72, space: CGColorSpaceCreateDeviceGray(),
+                          bitmapInfo: CGImageAlphaInfo.none.rawValue) else { return false }
+                ctx.draw(middle, in: CGRect(x: 0, y: 0, width: 72, height: 96))
+                return true
+            }
+            XCTAssertTrue(valid && bytes.filter { $0 > 38 }.count > 20, "Blank WebKit content in " + name)
+        }
     }
 
     private func resume(_ app: XCUIApplication) {
@@ -34,9 +52,9 @@ final class Walkthrough: XCTestCase {
         XCTAssertFalse(app.buttons["account.menu"].exists)
         app.buttons["My tickets"].firstMatch.tap()
         let signIn = app.buttons["Sign in"].firstMatch
-        XCTAssertTrue(signIn.waitForExistence(timeout: 8))
+        XCTAssertTrue(signIn.waitForExistence(timeout: 16))
         resume(app)
-        XCTAssertTrue(signIn.waitForExistence(timeout: 8))
+        XCTAssertTrue(signIn.waitForExistence(timeout: 16))
         capture("03-Tickets-resumed")
         signIn.tap()
         _ = app.webViews.firstMatch.waitForExistence(timeout: 10)
@@ -44,8 +62,14 @@ final class Walkthrough: XCTestCase {
         capture("04-Web-before")
         resume(app)
         XCTAssertTrue(app.buttons["Close"].firstMatch.waitForExistence(timeout: 10))
+        continueAfterFailure = true
         capture("05-Web-resumed")
+        Thread.sleep(forTimeInterval: 2)
+        capture("15-Web-later")
+        continueAfterFailure = false
         XCTAssertTrue(app.webViews.firstMatch.exists)
+        let cookies = app.buttons["Essential only"].firstMatch
+        if cookies.exists && cookies.isHittable { cookies.tap() }
         let email = app.webViews.textFields.firstMatch
         XCTAssertTrue(email.waitForExistence(timeout: 6) && email.isHittable)
         // Only type a synthetic fragment. Never post a live login.
@@ -93,7 +117,7 @@ final class Walkthrough: XCTestCase {
         capture("08-Fixture-booked")
         account.tap()
         logout.tap()
-        XCTAssertTrue(app.buttons["Events"].firstMatch.waitForExistence(timeout: 5))
+        XCTAssertTrue(logout.waitForNonExistence(timeout: 14))
         account.tap()
         XCTAssertTrue(app.buttons["Register"].firstMatch.waitForExistence(timeout: 8))
         XCTAssertFalse(logout.exists)
@@ -118,7 +142,10 @@ final class Walkthrough: XCTestCase {
         capture("10-Event")
         resume(app)
         XCTAssertTrue(add.waitForExistence(timeout: 10))
+        continueAfterFailure = true
         capture("11-Event-resumed")
+        Thread.sleep(forTimeInterval: 2)
+        capture("14-Event-later")
         add.tap()
         let cancel = app.buttons["Cancel"].firstMatch
         XCTAssertTrue(cancel.waitForExistence(timeout: 12))

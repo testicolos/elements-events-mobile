@@ -50,7 +50,7 @@ private final class EventBrowser: NSObject, ObservableObject, WKNavigationDelega
         self.arabic = arabic
         recovery = BrowserRecovery(initial: initial)
         let config = WKWebViewConfiguration()
-        config.websiteDataStore = .default()
+        config.websiteDataStore = WKHTTPCookieStore.customerData
         config.allowsInlineMediaPlayback = true
         config.applicationNameForUserAgent = "ElementsCustomer/1.0.1"
         let bridge = CartMessage()
@@ -138,6 +138,7 @@ private final class EventBrowser: NSObject, ObservableObject, WKNavigationDelega
     }
 
     func sceneChanged(active: Bool) {
+        let returning = !foreground && active
         foreground = active
         check?.cancel()
         guard active else {
@@ -146,6 +147,9 @@ private final class EventBrowser: NSObject, ObservableObject, WKNavigationDelega
         }
         guard recovery.awaitingReturn == nil, !failed else { return }
         if terminated { recover(); return }
+        if returning, let host = view.superview as? BrowserSurface {
+            host.resume(view)
+        }
         if busy && view.isLoading { start(); return }
         // Only a missing/dead document warrants a GET. Preserve form state,
         // scroll offset and JS heap on an ordinary foreground transition.
@@ -338,10 +342,38 @@ private final class EventBrowser: NSObject, ObservableObject, WKNavigationDelega
     }
 }
 
+// WebKit can retain a live, responsive document but leave its remote layer
+// black after the app switcher. Reattach that very same instance. This keeps
+// the JS context, navigation history and form values without another request.
+private final class BrowserSurface: UIView {
+    func attach(_ web: WKWebView) {
+        web.frame = bounds
+        web.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        addSubview(web)
+    }
+
+    func resume(_ web: WKWebView) {
+        guard window != nil, web.superview === self else { return }
+        let offset = web.scrollView.contentOffset
+        UIView.performWithoutAnimation {
+            web.removeFromSuperview()
+            attach(web)
+            web.setNeedsLayout()
+            web.layoutIfNeeded()
+            web.scrollView.setContentOffset(offset, animated: false)
+            web.setNeedsDisplay()
+        }
+    }
+}
+
 private struct WebContent: UIViewRepresentable {
     let view: WKWebView
-    func makeUIView(context: Context) -> WKWebView { view }
-    func updateUIView(_ uiView: WKWebView, context: Context) {}
+    func makeUIView(context: Context) -> BrowserSurface {
+        let host = BrowserSurface()
+        host.attach(view)
+        return host
+    }
+    func updateUIView(_ uiView: BrowserSurface, context: Context) {}
 }
 
 private struct PaymentBrowser: UIViewControllerRepresentable {
@@ -424,7 +456,7 @@ struct WebScreen: View {
                     Button(arabic ? "الطلبات" : "Order history") { browser.load(LiveLinks.localized(LiveLinks.page("order-history/"), arabic: arabic)) }
                 }
             } else {
-                WebContent(view: browser.view).privacySensitive()
+                WebContent(view: browser.view).frame(maxWidth: .infinity, maxHeight: .infinity)
                     .overlay {
                         if browser.busy && browser.view.url == nil {
                             ProgressView(arabic ? "جارٍ التحميل" : "Loading").padding(24)

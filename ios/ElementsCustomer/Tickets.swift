@@ -5,6 +5,11 @@ import CoreImage.CIFilterBuiltins
 // WebKit's completion handlers are optional. Explicitly wait for the store's
 // callback rather than returning as soon as a write or deletion is queued.
 extension WKHTTPCookieStore {
+    // Keep a single owner for the observed cookie store, even before the first
+    // booking page opens and while a web sheet is being dismissed.
+    @MainActor static let customerData = WKWebsiteDataStore.default()
+    @MainActor static var customer: WKHTTPCookieStore { customerData.httpCookieStore }
+
     @MainActor func elementsCookies() async -> [HTTPCookie] {
         await withCheckedContinuation { done in
             getAllCookies { done.resume(returning: $0) }
@@ -74,10 +79,17 @@ final class CustomerSession: NSObject, ObservableObject, WKHTTPCookieStoreObserv
     private var cartRevision = 0
     private var verifiedSession: String?
     private var observerTask: Task<Void, Never>?
+    // Start WebKit's networking process for a cold launch into native
+    // tickets. Never navigate, fetch a page or send a cookie here.
+    private var bootstrap: WKWebView?
 
     override init() {
         super.init()
-        WKWebsiteDataStore.default().httpCookieStore.add(self)
+        let config = WKWebViewConfiguration()
+        config.websiteDataStore = WKHTTPCookieStore.customerData
+        bootstrap = WKWebView(frame: .zero, configuration: config)
+        WKHTTPCookieStore.customer.add(self)
+        WKHTTPCookieStore.customer.getAllCookies { [weak self] _ in self?.bootstrap = nil }
     }
 
     nonisolated func cookiesDidChange(in cookieStore: WKHTTPCookieStore) {
@@ -159,7 +171,7 @@ private final class TicketTransport: NSObject, URLSessionTaskDelegate {
 
     @MainActor
     private static func webCookies() async -> [HTTPCookie] {
-        await WKWebsiteDataStore.default().httpCookieStore.elementsCookies()
+        await WKHTTPCookieStore.customer.elementsCookies()
     }
 
     @MainActor
@@ -227,7 +239,7 @@ private final class TicketTransport: NSObject, URLSessionTaskDelegate {
 
         // The ephemeral request cannot apply the server's cookie expiry to WebKit.
         // Never erase a newer sign-in or the user's language and consent choices.
-        let store = WKWebsiteDataStore.default().httpCookieStore
+        let store = WKHTTPCookieStore.customer
         let cookies = await webCookies()
         let scoped = cookies.filter { $0.domain == cookie.domain && $0.path == cookie.path && $0.isSecure && $0.isHTTPOnly }
         guard !scoped.contains(where: { $0.name == cookie.name && $0.value != cookie.value }) else {
