@@ -32,8 +32,13 @@ replace('        var request = input', r'''        if ProcessInfo.processInfo.ar
             let json: String
             switch (input.httpMethod ?? "",url.path) {
             case ("GET","/events/api/mobile/v1/cart"):
-                json = (ProcessInfo.processInfo.arguments.contains("-TestCheckout") && UserDefaults.standard.bool(forKey: "fixture.paymentConfirmed")) ?
-                    #"{"items":[]}"# : #"{"items":[{"quantity":2},{"quantity":6,"table_count":1}]}"#
+                if ProcessInfo.processInfo.arguments.contains("-TestProfile") {
+                    json = #"{"items":[{"quantity":2}]}"#
+                } else if ProcessInfo.processInfo.arguments.contains("-TestCheckout") && UserDefaults.standard.bool(forKey: "fixture.paymentConfirmed") {
+                    json = #"{"items":[]}"#
+                } else {
+                    json = #"{"items":[{"quantity":2},{"quantity":6,"table_count":1}]}"#
+                }
             case ("GET","/events/api/mobile/v1/tickets"):
                 json = #"{"tickets":[{"id":101,"title":"Doha evening","name":"General admission","date":"29 January 2027, 7:00 pm Doha time","venue":"Doha","status":"ready"}]}"#
             case ("POST","/events/api/mobile/v1/logout"):
@@ -57,7 +62,16 @@ replace('    private func start() {', r'''    let fixture = ProcessInfo.processI
     private func renderFixture(_ url: URL) {
         if handoffs == 0 { UserDefaults.standard.removeObject(forKey: "fixture.paymentConfirmed") }
         let body: String
-        if url.path.contains("payment-return") {
+        if ProcessInfo.processInfo.arguments.contains("-TestProfile") {
+            switch url.path {
+            case "/events/profile":
+                body = "<section style='margin-top:110px'><h1>My Profile</h1><p>Test member</p><p>Session active</p></section>"
+            case "/events/cart":
+                body = "<section style='margin-top:110px'><h1>Cart</h1><p>General Admission</p><p>2 × QAR 199</p><h2>QAR 398</h2></section>"
+            default:
+                body = "<h1>Unexpected route</h1>"
+            }
+        } else if url.path.contains("payment-return") {
             reads += 1
             if handoffs == 2 {
                 body = #"<section data-payment-result="failed"><h1>Payment failed</h1><a href="checkout-fixture://open">Retry payment</a></section>"#

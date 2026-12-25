@@ -10,7 +10,7 @@ final class Walkthrough: XCTestCase {
         shot.name = name
         shot.lifetime = .keepAlways
         add(shot)
-        if ["05-Web-resumed", "11-Event-resumed"].contains(name) {
+        if ["05-Web-resumed", "11-Event-resumed", "28-Profile-resume", "29-Profile-later", "30-Cart-resume"].contains(name) {
             // The native toolbar remains accessible even when WebKit goes
             // black. Require actual page pixels below the toolbar.
             var bytes = [UInt8](repeating: 0, count: 72 * 96)
@@ -33,6 +33,49 @@ final class Walkthrough: XCTestCase {
         Thread.sleep(forTimeInterval: 1.5)
         app.activate()
         XCTAssertTrue(app.wait(for: .runningForeground, timeout: 8))
+    }
+
+    // Reproduce the production observation without signing a customer in,
+    // reserving inventory, or opening an actual checkout.
+    func testProfileAndCartContinuity() {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchArguments = ["-AppleLanguages", "(en)", "-elements.arabic", "NO",
+                               "-TestMember", "-TestCheckout", "-TestProfile"]
+        app.launch()
+        defer { app.terminate() }
+        let cart = app.buttons["customer.cart"].firstMatch
+        let account = app.buttons["Account"].firstMatch
+        XCTAssertTrue(account.waitForExistence(timeout: 12))
+        XCTAssertTrue(app.buttons["account.menu"].firstMatch.waitForExistence(timeout: 8))
+        XCTAssertEqual(cart.value as? String, "2")
+        capture("27-Two-on-events")
+        app.buttons["Saved"].firstMatch.tap()
+        resume(app)
+        XCTAssertEqual(cart.value as? String, "2")
+        account.tap()
+        let profile = app.buttons["Profile"].firstMatch
+        XCTAssertTrue(profile.waitForExistence(timeout: 8))
+        profile.tap()
+        let active = app.webViews.staticTexts["Session active"].firstMatch
+        XCTAssertTrue(active.waitForExistence(timeout: 12))
+        resume(app)
+        capture("28-Profile-resume")
+        Thread.sleep(forTimeInterval: 9)
+        capture("29-Profile-later")
+        XCTAssertTrue(active.isHittable)
+        XCTAssertEqual(cart.value as? String, "2")
+        cart.tap()
+        let total = app.webViews.staticTexts["QAR 398"].firstMatch
+        XCTAssertTrue(total.waitForExistence(timeout: 8))
+        resume(app)
+        capture("30-Cart-resume")
+        XCTAssertTrue(total.isHittable)
+        XCTAssertEqual(cart.value as? String, "2")
+        app.buttons["Close"].firstMatch.tap()
+        XCTAssertTrue(profile.waitForExistence(timeout: 8))
+        app.buttons["Events"].firstMatch.tap()
+        XCTAssertEqual(cart.value as? String, "2")
     }
 
     func testGuestAndResume() {
