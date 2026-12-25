@@ -1,8 +1,8 @@
 # Elements for Android
 
-This private testing candidate builds the customer app for Elements Experience. It uses Java 17, Android Views and the platform WebView. The app ID is `qa.com.elements.customer`, the version is `1.0.1` and the proposed version code is `6`.
+This private testing candidate builds the customer app for Elements Experience. It uses Java 17, Android Views and the platform WebView. The app ID is `qa.com.elements.customer`, the version is `1.0.1` and the proposed version code is `7`.
 
-The publisher must confirm that code 6 is unused and higher than every previous upload across all Play tracks. If another build has taken that code, select the next unused higher value before building. Keep the existing listing, package and signing ownership. Use the registered upload key only in the publisher's private signing process. This source copy grants no authority to sign, upload, activate delivery or release.
+The publisher must confirm that code 7 is unused and higher than every previous upload across all Play tracks. If another build has taken that code, select the next unused higher value before building. Keep the existing listing, package and signing ownership. Use the registered upload key only in the publisher's private signing process. This source copy grants no authority to sign, upload, activate delivery or release.
 
 ## Build
 
@@ -34,7 +34,7 @@ For local development use `:app:assembleDebug`. Do not upload a debug APK. The p
 - **Tickets** loads the signed-in customer's passes. The app requests a QR code from the ticketing service when a pass is opened. **Account → Tickets and refunds** opens full ticket and refund management.
 - **Account → Privacy policy** contains the Android notice. **Account → Delete account** opens the email verification and permanent deletion form. Wallet balances, active tickets or bookings and pending payments or refunds can trigger staff review.
 
-The catalogue and forms use the Elements customer service at `https://elements.com.qa/events/`. The app uses a shared first-party session for customer forms and ticket requests. The live checkout redirect and the Elements cart policy must both allow the provider. Android 9+ opens a separate hosted payment process. Android 8 uses an external browser and requires returning to the app. The original customer session requests the verified receipt. The app displays confirmed outcomes, never infers a failure from closing the gateway and does not offer a retry on a failed receipt. The service controls release of inventory, payment verification, cancellations and refunds. Check server-side enforcement independently. The test code runs separately from the distributed app.
+The catalogue and forms use the Elements customer service at `https://elements.com.qa/events/`. The app uses a shared first-party session for customer forms and ticket requests. The live checkout redirect and the Elements cart policy must both allow the provider. Ticket and booth checkout prefers a Chrome Custom Tab. Only the approved gateway URL goes to Chrome. During checkout an in-memory observer uses the existing authenticated Elements status endpoint for up to 15 minutes. When Elements confirms an outcome the app requests closure of its own tab. Android can suspend the app or place the browser in a different task. In that case close the payment tab to return. On devices without Chrome and for split-table shares, the existing isolated checkout on Android 9+ and system browser on Android 8 remain available. The original customer session requests the verified receipt. The app displays confirmed outcomes, never infers a failure from closing the gateway and does not offer a retry on a failed receipt. The service controls release of inventory, payment verification, cancellations and refunds. Check server-side enforcement independently. The test code runs separately from the distributed app.
 
 While the main screen is visible, the app refreshes cart units and booth decisions on return and every 30 seconds. Events refresh when opened and while visible, preserving the search field. The app does not reload active forms on routine resume. A lost renderer is replaced using a safe GET. Calendar actions open a draft in the user's calendar app with Doha times. A repeated handoff warns of a possible duplicate, including when the previous editor was dismissed.
 
@@ -69,13 +69,13 @@ adb shell am instrument -w qa.com.elements.customer.dev.test/qa.com.elements.cus
 
 On Android 13+, run the suite separately on QA profiles with the desired permission state already in place. An optional `-e boothAccess granted`, `-e boothAccess denied` or `-e boothAccess blocked` argument after `-w` makes a state mismatch fail. Each run reports the state it observed. Denied includes a permission that has never been granted. Blocked means permission exists but app or channel notifications are off. The suite leaves permission and channel settings unchanged. It verifies that unavailable access clears stale fixture opt-ins, prevents token acquisition and preserves in-app decisions. Verify the actual system permission dialog and a manual notification tap separately. A remote wakeup with no new authenticated decision should be silent. Do not create an order to test delivery.
 
-Run the four pure Java checks in `checks/` with JDK 17 using the application's existing jsoup jar.
+Run the five pure Java checks in `checks/` with JDK 17 using the application's existing jsoup jar.
 
 ```sh
 src=app/src/main/java/qa/com/elements/customer
 out=$(mktemp -d)
-javac -encoding UTF-8 -d "$out" -cp "$JSOUP_JAR" "$src/Links.java" "$src/PaymentPolicy.java" "$src/GoogleContract.java" "$src/CalendarEntry.java" "$src/BoothAlertPolicy.java" checks/*.java checks/*/*.java
-for check in PaymentChecks GoogleContractChecks CalendarChecks BoothAlertChecks
+javac -encoding UTF-8 -d "$out" -cp "$JSOUP_JAR" "$src/Links.java" "$src/PaymentPolicy.java" "$src/CheckoutWatch.java" "$src/GoogleContract.java" "$src/CalendarEntry.java" "$src/BoothAlertPolicy.java" checks/*.java checks/*/*.java
+for check in PaymentChecks CheckoutWatchChecks GoogleContractChecks CalendarChecks BoothAlertChecks
 do
   java -cp "$out:$JSOUP_JAR" "qa.com.elements.customer.$check" || exit 1
 done

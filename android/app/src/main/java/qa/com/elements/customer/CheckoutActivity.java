@@ -38,7 +38,7 @@ import java.util.Collections;
 
 /**
  * Customer forms stay with Elements, including validation, CSRF, reservation expiry and wallet credit.
- * Payment details are entered only in the hosted gateway in an isolated profile (system browser on API 26–27).
+ * Payment details stay in the hosted gateway. Chrome receives no Elements session or result instructions.
  */
 public final class CheckoutActivity extends ElementsActivity {
     private volatile WebView web;
@@ -66,6 +66,8 @@ public final class CheckoutActivity extends ElementsActivity {
     private boolean userClosed, offered, loading, dead;
     private int policyGeneration, recoveries, restoreY;
     private static final int HOSTED = 20;
+    private static final int CHROME_PAYMENT = 21;
+    private Thread watcher;
     private final Runnable healthTimeout = this::recover;
     private boolean resumed, paymentLoaded;
     private long checkStarted;
@@ -211,6 +213,7 @@ public final class CheckoutActivity extends ElementsActivity {
                 if (!enabled) { error(); return; }
                 pending = recovery;
                 CookieManager.getInstance().flush();
+                if (openPaymentTab(target)) return;
                 if (Build.VERSION.SDK_INT < 28) {
                     if (!browser(target)) { pending = null; error(); }
                     return;
@@ -225,6 +228,71 @@ public final class CheckoutActivity extends ElementsActivity {
                 }
             });
         },"ElementsCartPolicy").start();
+    }
+
+    private boolean openPaymentTab(String target) {
+        String id = Links.gatewayId(target);
+        if (id == null || !id.equalsIgnoreCase(Links.returnId(pending))) return false;
+        Intent tab = new Intent(Intent.ACTION_VIEW, Uri.parse(target))
+                .addCategory(Intent.CATEGORY_BROWSABLE)
+                .setPackage("com.android.chrome");
+        Bundle options = new Bundle();
+        options.putBinder("android.support.customtabs.extra.SESSION", null);
+        tab.putExtras(options);
+        try {
+            // Keep the tab in this task, with its own request code. Do not start a new task.
+            startActivityForResult(tab, CHROME_PAYMENT);
+        } catch (ActivityNotFoundException | SecurityException unavailable) {
+            return false;
+        }
+        watchPayment(pending,ElementsData.session());
+        return true;
+    }
+
+    private void stopWatching() {
+        if (watcher != null) watcher.interrupt();
+        watcher = null;
+    }
+
+    private void watchPayment(String original, String session) {
+        stopWatching();
+        if (!CheckoutWatch.allowed(original,session)) return;
+        long started = SystemClock.elapsedRealtime();
+        watcher = new Thread(() -> {
+            Thread owner = Thread.currentThread();
+            int errors = 0;
+            while (!owner.isInterrupted()) {
+                long elapsed = SystemClock.elapsedRealtime() - started;
+                long delay = CheckoutWatch.interval(elapsed,errors);
+                if (delay == 0 || elapsed + delay >= CheckoutWatch.WINDOW_MS) return;
+                try {
+                    Thread.sleep(delay);
+                    if (owner.isInterrupted() || SystemClock.elapsedRealtime() - started >= CheckoutWatch.WINDOW_MS
+                            || !session.equals(ElementsData.session())) return;
+                    String raw = CheckoutWatch.read(original,session);
+                    if (raw == null || owner.isInterrupted()) return;
+                    // No HTML is executed or passed to the WebView. No receipt or session is persisted.
+                    JSONObject reply = new JSONObject(raw);
+                    String state = reply.getString("state");
+                    errors = 0;
+                    if (!CheckoutWatch.resolved(original,state)) continue;
+                    runOnUiThread(() -> {
+                        if (watcher != owner || isFinishing() || isDestroyed() || !CheckoutWatch.mayClose(
+                                original,pending,session,ElementsData.session(),state,SystemClock.elapsedRealtime()-started)) return;
+                        stopWatching();
+                        // An external browser may have switched tasks. Manual return follows the same path.
+                        try { finishActivity(CHROME_PAYMENT); }
+                        catch (SecurityException unavailable) { /* User can close the tab. */ }
+                    });
+                    return;
+                } catch (InterruptedException stopped) {
+                    return;
+                } catch (java.io.IOException | JSONException | RuntimeException unavailable) {
+                    errors++;
+                }
+            }
+        }, "ElementsCheckout");
+        watcher.start();
     }
 
     private void cover(boolean visible) {
@@ -247,6 +315,7 @@ public final class CheckoutActivity extends ElementsActivity {
     }
 
     private void stopVerification() {
+        stopWatching();
         cancelCheck();
         policyGeneration++;
         gateway = null;
@@ -474,6 +543,7 @@ public final class CheckoutActivity extends ElementsActivity {
         resumed = true;
         web.onResume();
         if (pending != null) {
+            stopWatching();
             String url = pending;
             pending = null;
             dead = false;
@@ -500,6 +570,7 @@ public final class CheckoutActivity extends ElementsActivity {
         super.onPause();
     }
     @Override protected void onDestroy() {
+        stopWatching();
         policyGeneration++;
         cancelCheck();
         if (cancellation != null) cancellation.dismiss();
@@ -724,6 +795,8 @@ public final class CheckoutActivity extends ElementsActivity {
     }
     @Override protected void onActivityResult(int code, int result, Intent data) {
         super.onActivityResult(code,result,data);
+        // A Chrome result (including cancellation) is never evidence of a payment.
+        if (code == CHROME_PAYMENT) return;
         if (code == HOSTED) {
             // No external result URI, account data or payment status is consumed.
             userClosed = result != RESULT_OK;

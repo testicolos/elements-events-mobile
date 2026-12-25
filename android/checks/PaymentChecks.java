@@ -4,7 +4,7 @@ import static qa.com.elements.customer.PaymentPolicy.Outcome.*;
 
 /**
  * JVM only, no Android, network or provider. Compile with Links.java and
- * PaymentPolicy.java using javac -encoding UTF-8 -d out, then run
+ * PaymentPolicy.java and CheckoutWatch.java using javac -encoding UTF-8 -d out, then run
  * java -cp out qa.com.elements.customer.PaymentChecks
  */
 public final class PaymentChecks {
@@ -86,6 +86,30 @@ public final class PaymentChecks {
         check(PaymentPolicy.outcome(ORDER,ORDER,"review","Payment received") == REVIEW);
         check(PaymentPolicy.outcome(ORDER,ORDER,"unknown","Payment successful") == UNAVAILABLE);
         check(PaymentPolicy.outcome(ORDER,ORDER,null,null) == UNAVAILABLE);
+        String session = "ee_ticketing_session=" + "a".repeat(64);
+        String other = session.replace("aaa","bbb");
+        String ar = ORDER.replace("lang=en","lang=ar");
+        for (String status : new String[]{"paid","failed","cancelled","expired","refunded","refund_pending","review"}) {
+            check(CheckoutWatch.mayClose(ORDER,ORDER,session,session,status,5000));
+            check(CheckoutWatch.mayClose(ar,ar,session,session,status,10500));
+        }
+        for (String status : new String[]{null,"","new","pending","checking","unknown","PAID","payment_successful"})
+            check(!CheckoutWatch.mayClose(ORDER,ORDER,session,session,status,5000));
+        for (String url : new String[]{null,RESULT+B+"&lang=en",wake,ORDER+"&status=paid",ORDER+"#x",share,ar})
+            check(!CheckoutWatch.mayClose(ORDER,url,session,session,"paid",5000));
+        for (String url : new String[]{null,"",GATEWAY+A,wake,share,ORDER+"&id="+A,ORDER+"#x",RESULT+A,
+                ORDER.replace("https:","http:"),ORDER.replace("qa/","qa.evil.example/"),ORDER+"&status=paid"})
+            check(!CheckoutWatch.allowed(url,session));
+        for (String invalid : new String[]{null,"",session+"; injected=1","ee_ticketing_guest_cart="+"a".repeat(64)})
+            check(!CheckoutWatch.allowed(ORDER,invalid));
+        check(!CheckoutWatch.mayClose(ORDER,ORDER,session,other,"paid",5000));
+        check(!CheckoutWatch.mayClose(ORDER,ORDER,session,null,"paid",5000));
+        check(!CheckoutWatch.mayClose(ORDER,ORDER,session,session,"failed",CheckoutWatch.WINDOW_MS));
+        check(!CheckoutWatch.mayClose(ORDER,ORDER,session,session,"paid",-1));
+        check(CheckoutWatch.interval(0,0) > 0);
+        check(CheckoutWatch.interval(5000,1) > CheckoutWatch.interval(5000,0));
+        check(CheckoutWatch.interval(100000,0) > CheckoutWatch.interval(1000,0));
+        check(CheckoutWatch.interval(CheckoutWatch.WINDOW_MS,0) == 0);
         System.out.println("Payment checks passed: " + total);
     }
 }
