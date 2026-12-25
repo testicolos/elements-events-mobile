@@ -186,7 +186,7 @@ final class BoothPush: NSObject, ObservableObject, UIApplicationDelegate, UNUser
                 guard allowed else {
                     working = false
                     if let settings = URL(string: UIApplication.openNotificationSettingsURLString) {
-                        UIApplication.shared.open(settings)
+                        _ = await UIApplication.shared.open(settings)
                     }
                     return
                 }
