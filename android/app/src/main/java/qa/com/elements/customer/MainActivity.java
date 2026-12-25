@@ -38,6 +38,7 @@ public final class MainActivity extends ElementsActivity {
     private final ExecutorService worker = Executors.newFixedThreadPool(2);
     private final EventFeed feed = new EventFeed(this);
     private LinearLayout content;
+    private LaunchCurtain curtain;
     private int page, generation;
     private boolean webOpened, signingOut;
     private static final int PRIVACY = 5, QR = 6;
@@ -50,6 +51,7 @@ public final class MainActivity extends ElementsActivity {
         setup(prefs.getBoolean("ar","ar".equals(Locale.getDefault().getLanguage())),this::goBack);
         if (state == null) showInitial();
         else tab(state.getInt("tab",0));
+        curtain = LaunchCurtain.showOnce(this, state, () -> curtain = null);
     }
 
     @Override protected void onSaveInstanceState(Bundle state) {
@@ -63,6 +65,7 @@ public final class MainActivity extends ElementsActivity {
     }
     @Override protected void onNewIntent(Intent intent) {
         super.onNewIntent(intent);
+        if (curtain != null) curtain.dismiss();
         acceptLink(intent);
     }
     private void acceptLink(Intent intent) {
@@ -92,6 +95,10 @@ public final class MainActivity extends ElementsActivity {
         super.onResume();
         if (webOpened && content != null && (page == 3 || page == 4)) tab(page);
         webOpened = false;
+    }
+    @Override protected void onPause() {
+        if (curtain != null) curtain.dismiss();
+        super.onPause();
     }
     @Override protected void onStop() {
         if (page == QR) tab(3);

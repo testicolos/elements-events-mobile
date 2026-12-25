@@ -12,10 +12,10 @@ Explore live events in Qatar, save a night out and keep tickets ready for entry.
 
 | Project | Supported phones | Build | Project identifier |
 | --- | --- | --- | --- |
-| [iOS](ios/) · SwiftUI and WebKit | iPhone, iOS 17 and later | 7 | `com.shiptavio.elements` |
+| [iOS](ios/) · SwiftUI and WebKit | iPhone, iOS 17 and later | 8 | `com.shiptavio.elements` |
 | [Android](android/) · Java and WebView | Android 8.0 and later (API 26+) | 4 | `qa.com.elements.customer` |
 
-The iOS candidate is on hold for payment, sign-in and device checks. See [release gates](BUILD.md#release-gates). Android is unchanged.
+The iOS candidate is on hold for payment, sign-in and device checks. See [release gates](BUILD.md#release-gates). Android changes are limited to the homepage curtain at first launch.
 
 ## Building both projects
 

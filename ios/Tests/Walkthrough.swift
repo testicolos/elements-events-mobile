@@ -141,6 +141,22 @@ final class Walkthrough: XCTestCase {
         XCTAssertGreaterThanOrEqual(google.frame.height, 44)
     }
 
+    func testLaunchCurtain() {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchArguments = ["-TestCurtain", "-AppleLanguages", "(en)", "-elements.arabic", "NO"]
+        app.launch()
+        defer { app.terminate() }
+        let curtain = app.descendants(matching: .any).matching(identifier: "launch.curtain").firstMatch
+        XCTAssertTrue(curtain.waitForExistence(timeout: 8), "Curtain missing at launch")
+        capture("37-Launch")
+        XCTAssertTrue(curtain.waitForNonExistence(timeout: 25), "Curtain did not leave")
+        XCTAssertTrue(app.buttons["Account"].firstMatch.waitForExistence(timeout: 15))
+        resume(app)
+        XCTAssertFalse(curtain.exists)
+        capture("38-No-replay")
+    }
+
     func testGuestAndResume() {
         continueAfterFailure = false
         let app = XCUIApplication()

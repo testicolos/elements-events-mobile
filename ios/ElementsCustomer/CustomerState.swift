@@ -92,6 +92,18 @@ struct BrowserRecovery {
     }
 }
 
+// Only the first-party result document for this exact hosted attempt
+// may drive the native screen. An unrelated order in history stays on web.
+enum PaymentOutcome: String, Equatable, Sendable {
+    case paid, received, failed, cancelled, expired, refunded
+    case refundPending = "refund_pending"
+
+    static func verified(_ state: String?, original: UUID?, document: URL) -> PaymentOutcome? {
+        guard let original, LiveLinks.returnID(document) == original, let state else { return nil }
+        return PaymentOutcome(rawValue: state)
+    }
+}
+
 // A gateway redirect never supplies proof. The state comes from the
 // authenticated Elements result document for the original attempt.
 enum CheckoutPresentation: Equatable {
@@ -101,7 +113,7 @@ enum CheckoutPresentation: Equatable {
         switch state {
         case "canCancel" where userClosed && !alreadyOffered: return .askBeforeCancelling
         case "checking", "pending", "canCancel": return .wait
-        case "failed", "paid", "cancelled", "expired", "refunded", "refund_pending": return .finished
+        case "failed", "paid", "received", "cancelled", "expired", "refunded", "refund_pending": return .finished
         default: return .unavailable
         }
     }

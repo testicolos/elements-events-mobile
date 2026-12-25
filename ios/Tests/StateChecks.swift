@@ -82,6 +82,20 @@ struct StateChecks {
         precondition(browser.safePage == LiveLinks.page("order-history/"))
         print("PASS cart units and empty state, safe recovery, duplicate handoff, retry, cancellation return, shared table, no transfer replay")
         checkBoothDecisions()
+        let original = UUID()
+        let document = URL(string: "https://elements.com.qa/events/payment-return/?id=" + original.uuidString)!
+        for name in ["paid","failed","received","cancelled","expired","refunded","refund_pending"] {
+            precondition(PaymentOutcome.verified(name, original: original, document: document)?.rawValue == name)
+            precondition(PaymentOutcome.verified(name, original: UUID(), document: document) == nil)
+            precondition(PaymentOutcome.verified(name, original: nil, document: document) == nil)
+        }
+        for invalid in ["pending", "checking", "success", "unknown", "canCancel", ""] {
+            precondition(PaymentOutcome.verified(invalid, original: original, document: document) == nil)
+        }
+        let forged = URL(string: document.absoluteString + "&status=paid")!
+        precondition(PaymentOutcome.verified("paid", original: original, document: forged) == nil)
+        precondition(PaymentOutcome.verified("paid", original: original, document: LiveLinks.page("sign-in/")) == nil)
+        print("PASS native results require the stored attempt and a verified Elements result")
     }
 }
 

@@ -6,6 +6,7 @@ struct ElementsCustomerApp: App {
     var body: some Scene {
         WindowGroup {
             CustomerHome()
+                .modifier(LaunchCurtain())
                 .environmentObject(boothPush)
                 .preferredColorScheme(.dark)
                 .tint(Color(red: 1, green: 0.29, blue: 0.31))

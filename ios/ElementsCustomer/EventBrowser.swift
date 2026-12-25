@@ -60,6 +60,8 @@ private final class EventBrowser: NSObject, ObservableObject, WKNavigationDelega
     @Published private(set) var pageRevision = 0
     @Published var offerCancellation = false
     @Published private(set) var waitingForResult = false
+    @Published private(set) var outcome: PaymentOutcome?
+    private var activePayment: UUID?
     private var userClosedCheckout = false
     private var blockedAttempt: UUID?
     private var recovery: BrowserRecovery
@@ -182,9 +184,18 @@ private final class EventBrowser: NSObject, ObservableObject, WKNavigationDelega
         terminated = false
         pollCount = 0
         returnedAttempt = LiveLinks.returnID(status)
+        activePayment = returnedAttempt
         offeredAttempt = nil
         offerCancellation = false
         load(LiveLinks.localized(status, arabic: arabic))
+    }
+
+    func leaveResult(for destination: URL) {
+        guard destination == LiveLinks.page("order-history/") || destination == LiveLinks.page("my-tickets/") else { return }
+        clearPaymentReturn()
+        outcome = nil
+        recovery.reset(to: destination)
+        load(LiveLinks.localized(destination, arabic: arabic))
     }
 
     private func end(failure: Bool = false) {
@@ -251,6 +262,7 @@ private final class EventBrowser: NSObject, ObservableObject, WKNavigationDelega
             restoreOffset = view.scrollView.contentOffset
             return
         }
+        if outcome != nil { return }
         if pendingCheckout != nil { validateCheckout(); return }
         guard policyCheck == nil, recovery.awaitingReturn == nil, !failed else { return }
         if terminated { recover(); return }
@@ -330,6 +342,12 @@ private final class EventBrowser: NSObject, ObservableObject, WKNavigationDelega
                   if (result.dataset.paymentResult === 'failed') {
                     result.querySelectorAll('[data-payment-retry],form[data-ee-checkout-cancel]').forEach(el => el.remove());
                   }
+                  // A confirmed charge with tickets still being prepared
+                  // is a receipt, not a claim that admission is ready.
+                  if (result.dataset.paymentResult === 'paid') {
+                    const heading = result.querySelector('h1')?.textContent?.trim();
+                    if (heading !== 'Payment successful' && heading !== 'تم الدفع بنجاح') return 'received';
+                  }
                   return result.dataset.paymentResult;
                 })()
                 """
@@ -352,6 +370,7 @@ private final class EventBrowser: NSObject, ObservableObject, WKNavigationDelega
                 self.load(url)
             case .finished:
                 if state == "failed" { self.blockedAttempt = attempt }
+                self.outcome = PaymentOutcome.verified(state, original: self.activePayment, document: url)
                 self.clearPaymentReturn()
             case .unavailable:
                 // An unavailable response is neither an approval nor a decline.
@@ -361,6 +380,7 @@ private final class EventBrowser: NSObject, ObservableObject, WKNavigationDelega
     }
 
     private func clearPaymentReturn() {
+        activePayment = nil
         waitingForResult = false
         userClosedCheckout = false
         poll?.cancel()
@@ -452,6 +472,11 @@ private final class EventBrowser: NSObject, ObservableObject, WKNavigationDelega
         }
         if get && LiveLinks.isCatalog(url) && (clicked || action.navigationType == .other) {
             decisionHandler(.cancel)
+            // Never let a landing-page redirect drop an active return onto Events.
+            if waitingForResult && activePayment != nil {
+                end(failure: true)
+                return
+            }
             catalogRequested = true
             return
         }
@@ -748,6 +773,10 @@ struct WebScreen: View {
         self.showEvents = showEvents
     }
 
+    private var showingResult: Bool {
+        browser.outcome != nil || (browser.waitingForResult && !browser.failed)
+    }
+
     var body: some View {
         VStack(spacing: 0) {
             HStack(spacing: 4) {
@@ -799,19 +828,44 @@ struct WebScreen: View {
                     .accessibilityHidden(browser.waitingForResult || authenticating)
                     .allowsHitTesting(!browser.waitingForResult && !authenticating)
                     .overlay {
-                        if browser.waitingForResult {
-                            ZStack {
-                                Color.black
-                                ProgressView().tint(.white).controlSize(.large)
-                                    .accessibilityIdentifier("payment.waiting")
-                            }
-                        } else if browser.busy && browser.view.url == nil {
+                        if !browser.waitingForResult && browser.busy && browser.view.url == nil {
                             ProgressView(arabic ? "جارٍ التحميل" : "Loading").padding(24)
                         }
                     }
             }
         }
         .background(.black)
+        .accessibilityHidden(showingResult)
+        .allowsHitTesting(!showingResult)
+        .overlay {
+            // Keep the authenticated browser alive underneath the native page.
+            // Only Done closes the customer screen. Orders and My tickets keep
+            // using this same persistent session without a new sign-in.
+            if let outcome = browser.outcome {
+                PaymentOutcomeView(outcome: outcome, arabic: arabic, tickets: {
+                    browser.leaveResult(for: LiveLinks.page("my-tickets/"))
+                }, orders: {
+                    browser.leaveResult(for: LiveLinks.page("order-history/"))
+                }, done: { dismiss() })
+            } else if showingResult {
+                ZStack {
+                    Color.black.ignoresSafeArea()
+                    ProgressView().tint(.white).controlSize(.large)
+                        .accessibilityIdentifier("payment.waiting")
+                    VStack {
+                        Spacer()
+                        Button(arabic ? "عرض الطلبات" : "View orders") {
+                            browser.leaveResult(for: LiveLinks.page("order-history/"))
+                        }.frame(minHeight: 48)
+                    }
+                }
+            }
+        }
+        .interactiveDismissDisabled(showingResult)
+        .onChange(of: session.identity) {
+            // An outcome belongs only to the account that checked out.
+            if showingResult { dismiss() }
+        }
         .disabled(session.signingOut)
         .allowsHitTesting(!session.signingOut)
         .task(id: browser.pageRevision) {
