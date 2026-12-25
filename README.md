@@ -8,14 +8,14 @@ Explore live events in Qatar, save a night out and keep tickets ready for entry.
 
 [Build instructions](BUILD.md) · [Store icons and screenshots](store/README.md) · [English and Arabic listing copy](store/Listing-EN-AR.txt)
 
-## iOS candidate 1.0.1 · Android 1.0.0
+## iOS and Android update candidates · 1.0.1
 
 | Project | Supported phones | Build | Project identifier |
 | --- | --- | --- | --- |
 | [iOS](ios/) · SwiftUI and WebKit | iPhone, iOS 17 and later | 10 | `com.shiptavio.elements` |
-| [Android](android/) · Java and WebView | Android 8.0 and later (API 26+) | 4 | `qa.com.elements.customer` |
+| [Android](android/) · Java and WebView | Android 8.0 and later (API 26+) | 5 | `qa.com.elements.customer` |
 
-The iOS candidate is on hold for payment, sign-in and device checks. See [release gates](BUILD.md#release-gates). Both apps include the bilingual Elements tab, the homepage curtain and an automatic wait for verified payment results. Android debug installs use a separate .dev application ID.
+Both candidates are on hold for payment, sign-in and device checks. See [release gates](BUILD.md#release-gates). Both apps include the bilingual Elements tab, the homepage curtain and an automatic wait for verified payment results. Android debug installs use a separate .dev application ID. Both apps support in-app reservation updates. See [Android testing and notification limits](android/README.md) and [iOS release checks](BUILD.md) before distribution.
 
 ## Building both projects
 

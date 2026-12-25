@@ -48,7 +48,7 @@ final class Links {
         if (path.startsWith("table-share/")) return sharePath(raw) != null;
         if (path.startsWith("table-split/")) return path.matches("table-split/[1-9][0-9]*/?");
         if (path.startsWith("table-return/")) return path.matches("table-return/[a-f0-9]{32}/?");
-        return !path.matches("(?:admin|api|webhooks|event-check-in|test-mail|ticket-allocations|sign-in/google|assets)(?:/.*)?");
+        return !path.matches("(?:admin|api|webhooks|event-check-in|test-mail|ticket-allocations|sign-in/google|sign-in/apple|assets)(?:/.*)?");
     }
 
     static String page(String path, boolean arabic) {
@@ -56,18 +56,63 @@ final class Links {
         return customer(value) ? value : null;
     }
 
+    private static final String ZERO = "00000000-0000-0000-0000-000000000000";
+    static final String GATEWAY = "api.skipcash.app";
+
+    static String gatewayId(String next) {
+        URI target = trusted(next, GATEWAY);
+        if (target == null || !next.equals("https://" + GATEWAY + target.getRawPath())) return null;
+        Matcher m = PAYMENT.matcher(target.getRawPath());
+        return m.matches() && !ZERO.equals(m.group(1)) ? m.group(1) : null;
+    }
+
+    static String returnId(String raw) {
+        URI target = trusted(raw, HOST);
+        if (target == null || target.getRawFragment() != null || target.getRawQuery() == null
+                || !target.getRawPath().matches("/events/payment-return/?")) return null;
+        String id = null;
+        boolean language = false;
+        for (String parameter : target.getRawQuery().split("&",-1)) {
+            if (!language && parameter.matches("lang=(en|ar)")) language = true;
+            else if (id == null && parameter.startsWith("id=")) {
+                id = parameter.substring(3);
+                if (!PAYMENT.matcher("/pay/" + id).matches() || ZERO.equals(id)) return null;
+            } else return null;
+        }
+        return id == null ? null : id.toLowerCase(Locale.ROOT);
+    }
+
+    // A top-level return only closes the hosted window. Never use any of the
+    // bank's parameters to select an account, payment or checkout result.
+    static boolean endsHosted(String raw, boolean table, boolean topLevel) {
+        URI target = trusted(raw, HOST);
+        return topLevel && target != null && target.getRawFragment() == null
+                && target.getRawPath().matches(table ? "/events/table-return/[a-f0-9]{32}/?" : "/events/payment-return/?");
+    }
+
+    static boolean hostedPage(String raw) {
+        if ("about:blank".equals(raw)) return true;
+        if (raw == null || raw.indexOf('\\') >= 0) return false;
+        try {
+            URI url = URI.create(raw);
+            String host = url.getHost();
+            if (!"https".equalsIgnoreCase(url.getScheme()) || host == null || url.getRawUserInfo() != null
+                    || url.getPort() != -1 && url.getPort() != 443) return false;
+            host = host.toLowerCase(Locale.ROOT);
+            return !host.endsWith(".") && !host.equals(HOST) && !host.endsWith("." + HOST);
+        } catch (IllegalArgumentException invalid) { return false; }
+    }
+
     // Browser dismissal alone is never proof of payment. Ask Elements for authoritative status.
     static String status(String next, String current, boolean arabic) {
         if (!customer(current)) return null;
-        URI target = trusted(next, "api.skipcash.app");
-        if (target == null || target.getRawQuery() != null || target.getRawFragment() != null) return null;
-        Matcher m = PAYMENT.matcher(target.getRawPath());
-        if (!m.matches() || m.group(1).equals("00000000-0000-0000-0000-000000000000")) return null;
+        String id = gatewayId(next);
+        if (id == null) return null;
         String share = sharePath(current);
         if (share != null) return page(share, arabic);
         String from = URI.create(current).getRawPath();
-        if (!from.matches("/events/(?:cart|payment-return|(?:cart-checkout|event-checkout|booth-payment)/[1-9][0-9]*)/?")) return null;
-        return page("payment-return/?id=" + m.group(1), arabic);
+        if (!from.matches("/events/(?:cart|(?:cart-checkout|event-checkout|booth-payment)/[1-9][0-9]*)/?")) return null;
+        return page("payment-return/?id=" + id, arabic);
     }
 
     static boolean external(String raw) {

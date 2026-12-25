@@ -37,7 +37,7 @@ final class EventFeed {
         @Override protected int sizeOf(String key, Bitmap value) { return value.getAllocationByteCount()/1024; }
     };
     private List<ElementsData.Event> events;
-    private int version;
+    private int version, fetching = -1;
     private LinearLayout results;
     private boolean savedOnly;
     private String query = "";
@@ -49,8 +49,7 @@ final class EventFeed {
     void show(LinearLayout parent, boolean saved) {
         savedOnly = saved;
         query = "";
-        int request = ++version;
-        boolean ar = a.arabic;
+        version++;
         Set<String> favourites = saved();
         a.title(parent,saved ? a.t("ON THIS DEVICE","على هذا الجهاز") : a.t("DOHA   /   QATAR","الدوحة   /   قطر"),
                 saved ? a.t("Saved events","الفعاليات المحفوظة") : a.t("Upcoming events","الفعاليات القادمة"));
@@ -85,19 +84,31 @@ final class EventFeed {
         results = a.stack();
         parent.addView(results);
         if (saved && favourites.isEmpty()) { empty(); return; }
-        if (events != null) { render(); return; }
-        results.addView(new ProgressBar(a));
+        if (events != null) render();
+        else results.addView(new ProgressBar(a));
+        refresh();
+    }
+
+    // Refresh data independently of the search field, scroll position and active forms.
+    void refresh() {
+        if (results == null || fetching == version || (savedOnly && saved().isEmpty())) return;
+        int request = fetching = version;
+        boolean ar = a.arabic;
         catalogue.execute(() -> {
             try {
                 List<ElementsData.Event> found = ElementsData.catalogue(ar);
                 a.runOnUiThread(() -> {
                     if (request != version) return;
+                    fetching = -1;
                     events = found;
+                    posters.evictAll();
                     render();
                 });
             } catch (Exception unavailable) {
                 a.runOnUiThread(() -> {
                     if (request != version) return;
+                    fetching = -1;
+                    if (events != null) return;
                     results.removeAllViews();
                     results.addView(a.info(a.t("Couldn’t load events. Check your connection.","تعذّر تحميل الفعاليات. تحقّق من اتصالك.")));
                     a.gap(results,14);

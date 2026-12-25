@@ -64,7 +64,7 @@ xcodebuild archive -project ios/ElementsCustomer.xcodeproj -scheme ElementsCusto
 
 Validate the archive and distribute internally for physical-device verification before approval. Upload only with authorization. The package does not perform a store submission, change the live site or include the Android application.
 
-# Elements for Android · 1.0.0 (4)
+# Elements for Android · 1.0.1 (5)
 
 Native Java project. Use Android SDK Platform 36, Build Tools 35.0.0 and JDK 17. Gradle 8.13 is included via the wrapper. The standard Android SDK and JDK environment is sufficient. No project-specific variables or signing secrets are needed to compile. Package ID is `qa.com.elements.customer`.
 
@@ -74,4 +74,4 @@ Run from the extracted ZIP root on Linux or macOS.
 cd android && sh gradlew --no-daemon :app:lintRelease :app:bundleRelease
 ```
 
-The unsigned bundle is in `android/app/build/outputs/bundle/release/app-release.aab`. The publisher must sign for Google Play. Additional notes are in android/README.md. Target the public Google Play listing. The Android app uses HTTPS production services and supports API 26 and later. No reviewer credentials are built in.
+The unsigned bundle is in `android/app/build/outputs/bundle/release/app-release.aab`. The publisher must sign for Google Play. Additional notes are in android/README.md. Keep the original Play listing, publishing account, upload key and Play App Signing configuration. Confirm version code 5 is higher than every previous upload. Start with internal testing and wait for approval before public distribution. The Android app uses HTTPS production services and supports API 26 and later. No reviewer credentials are built in.

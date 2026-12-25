@@ -4,6 +4,14 @@
     "You can browse without signing in. Search runs on your device. Your language and saved events stay on this device until you change them or erase local app data. Deleting your account leaves those settings in place. Favourites saved to your account through booking pages are stored on our servers."
   ],
   [
+    "Google sign-in and calendars",
+    "If you choose Google, your browser handles sign-in. Elements uses the verified profile to sign you in or complete registration. Add to Calendar opens your calendar editor with event details. You choose whether to save. The app does not read your calendar."
+  ],
+  [
+    "Booth alerts",
+    "While signed in, you can opt in to local notifications when this app checks your reservation requests on the main screen. Android may ask for permission. We keep a local record of notices already shown, linked to this sign-in. Turn alerts off in Account or sign out to clear this record. A calendar draft may prompt a duplicate warning even if you cancelled it."
+  ],
+  [
     "Accounts and tickets",
     "Registration is for adults aged 18 or older. Each event has its own entry rules. We use your name, email, phone, account ID and a password hash to verify your account, issue tickets and restore access. A profile photo is optional. We record booking choices, prices, discounts, acceptance of terms, ticket codes, entries and support or refund requests. We may need a public Instagram username to review a special reservation or a plate number and country of registration for parking."
   ],

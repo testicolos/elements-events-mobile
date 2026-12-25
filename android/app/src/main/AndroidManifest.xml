@@ -1,6 +1,14 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
     <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <queries>
+        <intent>
+            <action android:name="android.intent.action.VIEW" />
+            <category android:name="android.intent.category.BROWSABLE" />
+            <data android:scheme="https" />
+        </intent>
+    </queries>
     <application
         android:allowBackup="false"
         android:fullBackupContent="false"
@@ -11,6 +19,20 @@
         android:supportsRtl="true"
         android:theme="@style/ElementsTheme"
         android:usesCleartextTraffic="false">
+        <!-- The Elements return carries no token or identity. Only the foreground login
+             can redeem the verifier held in this process. -->
+        <activity android:name=".GoogleReturnActivity" android:exported="true"
+            android:theme="@android:style/Theme.NoDisplay" android:noHistory="true">
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="elements-experience" android:host="google-return" />
+            </intent-filter>
+        </activity>
+        <activity android:name=".HostedCheckoutActivity" android:process=":payment"
+            android:configChanges="orientation|screenSize|smallestScreenSize|keyboardHidden"
+            android:excludeFromRecents="true" android:exported="false" />
         <activity android:name=".CheckoutActivity"
             android:configChanges="orientation|screenSize|smallestScreenSize|keyboardHidden"
             android:windowSoftInputMode="adjustResize" android:exported="false" />
