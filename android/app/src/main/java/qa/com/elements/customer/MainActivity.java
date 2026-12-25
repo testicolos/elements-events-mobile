@@ -10,7 +10,6 @@ import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.View;
 import android.view.WindowManager;
-import android.webkit.CookieManager;
 import android.widget.EditText;
 import android.widget.FrameLayout;
 import android.widget.ImageView;
@@ -42,7 +41,16 @@ public final class MainActivity extends ElementsActivity {
     private LinearLayout content;
     private LaunchCurtain curtain;
     private int page, generation;
-    private boolean webOpened, signingOut;
+    private boolean webOpened, signingOut, active, checkingAccount;
+    private int syncGeneration, itemCount;
+    private CartBadge cart;
+    private BoothNotifications alerts;
+    private LinearLayout boothSlot;
+    private TextView accountTab;
+    private CustomerSync.Inbox inbox = new CustomerSync.Inbox(0);
+    private String verified = "", guest = "";
+    private boolean dismissed;
+    private final Runnable refresh = this::refreshCustomer;
     private static final int ELEMENTS = 2, PRIVACY = 5, QR = 6;
     private static final int[] ICONS = {R.drawable.ic_events, R.drawable.ic_saved, R.drawable.mark,
             R.drawable.ic_tickets, R.drawable.ic_account};
@@ -51,6 +59,7 @@ public final class MainActivity extends ElementsActivity {
         super.onCreate(state);
         prefs = getSharedPreferences("elements", MODE_PRIVATE);
         setup(prefs.getBoolean("ar","ar".equals(Locale.getDefault().getLanguage())),this::goBack);
+        alerts = new BoothNotifications(this);
         if (state == null) showInitial();
         else tab(state.getInt("tab",ELEMENTS));
         curtain = LaunchCurtain.showOnce(this, state, () -> curtain = null);
@@ -71,6 +80,7 @@ public final class MainActivity extends ElementsActivity {
         acceptLink(intent);
     }
     private void acceptLink(Intent intent) {
+        if (alerts.accept(intent)) { if (active) refreshCustomer(); return; }
         if (!Intent.ACTION_VIEW.equals(intent.getAction())) return;
         String path = Links.sharePath(intent.getDataString());
         intent.setData(null);
@@ -83,23 +93,142 @@ public final class MainActivity extends ElementsActivity {
         prefs.edit().putBoolean("ar",language).apply();
         arabic = language;
         root.setLayoutDirection(arabic ? View.LAYOUT_DIRECTION_RTL : View.LAYOUT_DIRECTION_LTR);
+        root.setTextDirection(arabic ? View.TEXT_DIRECTION_FIRST_STRONG_RTL : View.TEXT_DIRECTION_FIRST_STRONG_LTR);
         feed.reset();
         tab(page == QR ? 3 : page);
     }
 
     void openWeb(String path) {
-        if (webOpened || Links.page(path,arabic) == null) return;
+        openWeb(path,false);
+    }
+
+    private void openWeb(String path, boolean google) {
+        if (webOpened || signingOut || Links.page(path,arabic) == null) return;
+        if ("booth-requests/".equals(path)) alerts.dismiss();
         webOpened = true;
-        startActivity(new Intent(this,CheckoutActivity.class).putExtra("path",path).putExtra("ar",arabic));
+        startActivity(new Intent(this,CheckoutActivity.class).putExtra("path",path).putExtra("ar",arabic).putExtra("google",google));
     }
 
     @Override protected void onResume() {
         super.onResume();
-        if (webOpened && content != null && (page == 3 || page == 4)) tab(page);
+        active = true;
+        if (page == 3 && (webOpened || !ElementsData.session().isEmpty())) tab(3);
         webOpened = false;
+        refreshCustomer();
+    }
+
+    private boolean signedIn() {
+        return !verified.isEmpty() && verified.equals(ElementsData.session()) && !signingOut;
+    }
+    private void resetCustomer() {
+        alerts.reset();
+        checkingAccount = false;
+        verified = "";
+        itemCount = 0;
+        inbox = new CustomerSync.Inbox(0);
+        dismissed = false;
+        cart.showCount(0);
+        if (page == QR || page == 3 || page == 4) tab(page == QR ? 3 : page);
+        else showDecisions();
+    }
+
+    void refreshCustomer() {
+        root.removeCallbacks(refresh);
+        if (!active || isDestroyed() || signingOut) return;
+        root.postDelayed(refresh,30_000);
+        if (page == 0 || page == 1) feed.refresh();
+        String token = ElementsData.session();
+        String guestToken = token.isEmpty() ? CustomerSync.cookie("ee_ticketing_guest_cart") : "";
+        if ((!verified.isEmpty() && !verified.equals(token)) || !guestToken.equals(guest)) resetCustomer();
+        guest = guestToken;
+        alerts.session(token);
+        int turn = ++syncGeneration;
+        if (token.isEmpty() && checkingAccount) {
+            checkingAccount = false;
+            if (page == 4) tab(4);
+        }
+        if (token.isEmpty() && guestToken.isEmpty()) return;
+        if (!token.isEmpty() && verified.isEmpty() && !checkingAccount) {
+            checkingAccount = true;
+            if (page == 4) tab(4);
+        }
+        worker.execute(() -> {
+            try {
+                int n = CustomerSync.cart(token,guestToken);
+                runOnUiThread(() -> {
+                    if (!matches(turn,token,guestToken)) return;
+                    boolean changed = !token.equals(verified);
+                    checkingAccount = false;
+                    verified = token;
+                    if (n >= 0) cart.showCount(itemCount = n);
+                    if (changed && page == 4) tab(4);
+                });
+                if (token.isEmpty()) return;
+                CustomerSync.Inbox decisions = CustomerSync.inbox(token);
+                runOnUiThread(() -> {
+                    if (!matches(turn,token,guestToken)) return;
+                    alerts.update(token,decisions);
+                    if (decisions.same(inbox)) return;
+                    dismissed = false;
+                    inbox = decisions;
+                    showDecisions();
+                });
+            } catch (ElementsData.Expired expired) {
+                runOnUiThread(() -> {
+                    if (!token.isEmpty() && matches(turn,token,guestToken)) {
+                        resetCustomer();
+                        CustomerSync.clearRevoked(token, () -> {
+                            if (isDestroyed()) return;
+                            if (page == 3 || page == 4) tab(page);
+                            if (!token.equals(ElementsData.session())) refreshCustomer();
+                        });
+                    }
+                });
+            } catch (Exception offline) {
+                runOnUiThread(() -> {
+                    if (!matches(turn,token,guestToken) || !checkingAccount) return;
+                    checkingAccount = false;
+                    if (page == 4) tab(4);
+                });
+            }
+        });
+    }
+
+    private boolean matches(int turn, String token, String guestToken) {
+        return active && turn == syncGeneration && token.equals(ElementsData.session())
+                && (!token.isEmpty() || guestToken.equals(CustomerSync.cookie("ee_ticketing_guest_cart")));
+    }
+
+    private void showDecisions() {
+        boothSlot.removeAllViews();
+        boolean unread = inbox.count > 0 && signedIn();
+        String label = t("Account","الحساب");
+        accountTab.setText(unread ? String.format(Locale.ROOT,"%s · %d",label,inbox.count) : label);
+        if (!unread || dismissed || page >= PRIVACY) return;
+        LinearLayout banner = row();
+        banner.setBackgroundColor(PANEL);
+        pad(banner,16,6);
+        LinearLayout details = stack();
+        details.addView(text(inbox.title(this),15,WHITE,true));
+        details.addView(text(inbox.detail(this),13,SECONDARY,false));
+        pressable(details,0,0,8,() -> openWeb("booth-requests/"));
+        banner.addView(details,flex());
+        banner.addView(iconButton(R.drawable.ic_close,t("Dismiss","إخفاء"),() -> {
+            alerts.dismiss();
+            dismissed = true;
+            showDecisions();
+        }),lp(dp(48),dp(48)));
+        boothSlot.addView(banner);
+    }
+    @Override public void onRequestPermissionsResult(int requestCode,String[] permissions,int[] results) {
+        super.onRequestPermissionsResult(requestCode,permissions,results);
+        alerts.permission(requestCode);
     }
     @Override protected void onPause() {
         if (curtain != null) curtain.dismiss();
+        active = false;
+        syncGeneration++;
+        root.removeCallbacks(refresh);
         super.onPause();
     }
     @Override protected void onStop() {
@@ -134,7 +263,8 @@ public final class MainActivity extends ElementsActivity {
         LinearLayout header = row();
         header.setPadding(dp(14),dp(6),dp(10),dp(6));
         // The cart occupies the physical top-right corner in both languages.
-        ImageView cart = iconButton(R.drawable.ic_cart,t("Cart","السلة"),() -> openWeb("cart/"));
+        cart = new CartBadge(this,() -> openWeb("cart/"));
+        cart.showCount(itemCount);
         if (arabic) header.addView(cart,lp(dp(48),dp(48)));
         if (page >= PRIVACY)
             header.addView(iconButton(R.drawable.ic_back,t("Back","رجوع"),this::goBack),lp(dp(48),dp(48)));
@@ -176,6 +306,8 @@ public final class MainActivity extends ElementsActivity {
         root.addView(header,lp(MATCH,WRAP));
         divider(root);
 
+        boothSlot = stack();
+        root.addView(boothSlot,lp(MATCH,WRAP));
         ScrollView scroll = new ScrollView(this);
         scroll.setClipToPadding(false);
         scroll.setVerticalScrollBarEnabled(false);
@@ -213,10 +345,12 @@ public final class MainActivity extends ElementsActivity {
             gap(item,3);
             TextView label = text(labels[i],11,selected ? RED : SECONDARY,true);
             label.setGravity(Gravity.CENTER);
+            if (i == 4) accountTab = label;
             item.addView(label);
             nav.addView(item,flex());
         }
         root.addView(nav,lp(MATCH,WRAP));
+        showDecisions();
         switch(page) {
             case 0: case 1: feed.show(content, page == 1); break;
             case ELEMENTS:
@@ -263,7 +397,38 @@ public final class MainActivity extends ElementsActivity {
 
     private void account() {
         title(content,t("ELEMENTS","إليمنتس"),t("My account","حسابي"));
-        boolean session = !ElementsData.session().isEmpty();
+        boolean session = signedIn();
+        if (session) {
+            content.addView(button(t("Sign out","تسجيل الخروج"),this::signOut));
+            gap(content,12);
+            alerts.settings(content,verified);
+            memberLinks();
+        } else {
+            if (signingOut || checkingAccount) content.addView(new ProgressBar(this));
+            else if (!ElementsData.session().isEmpty()) {
+                content.addView(info(t("Couldn’t verify your account. Check your connection.",
+                        "تعذّر التحقق من حسابك. تحقق من اتصالك.")));
+                gap(content,12);
+                content.addView(button(t("Reconnect","إعادة الاتصال"),this::refreshCustomer));
+            }
+            else {
+                content.addView(button(t("Sign in","تسجيل الدخول"),() -> openWeb("sign-in/")));
+                link(content,R.drawable.ic_account,t("Register","إنشاء حساب"),() -> openWeb("register/"));
+                LinearLayout footer = stack();
+                pad(footer,18,8);
+                footer.addView(GoogleSignIn.button(this,() -> openWeb("sign-in/",true)),lp(MATCH,WRAP));
+                root.addView(footer,root.getChildCount()-1,lp(MATCH,WRAP));
+            }
+        }
+        gap(content,12);
+        link(content,R.drawable.ic_shield,t("Privacy policy","سياسة الخصوصية"),this::privacy);
+        divider(content);
+        link(content,R.drawable.ic_file,t("Terms and conditions","الشروط والأحكام"),() -> browser(Links.SITE+"/terms/"));
+        divider(content);
+        link(content,R.drawable.ic_account,t("Help and contact","المساعدة والتواصل"),() -> browser("mailto:info@elements.com.qa"));
+    }
+
+    private void memberLinks() {
         LinearLayout wallet = panel();
         wallet.setBackground(shape(0xff2d141d,0xff63313b,18));
         link(wallet,R.drawable.ic_wallet,t("My wallet","محفظتي"),() -> openWeb("wallet/"));
@@ -273,7 +438,7 @@ public final class MainActivity extends ElementsActivity {
         wallet.addView(button(t("Open wallet","فتح المحفظة"),() -> openWeb("wallet/")));
         content.addView(wallet);
         gap(content,12);
-        link(content,R.drawable.ic_account,session ? t("My profile","ملفي الشخصي") : t("Sign in or register","تسجيل الدخول أو إنشاء حساب"),() -> openWeb("profile/"));
+        link(content,R.drawable.ic_account,t("My profile","ملفي الشخصي"),() -> openWeb("profile/"));
         divider(content);
         link(content,R.drawable.ic_file,t("Orders and receipts","الطلبات والإيصالات"),() -> openWeb("order-history/"));
         divider(content);
@@ -289,16 +454,6 @@ public final class MainActivity extends ElementsActivity {
         gap(tables,10);
         link(tables,R.drawable.ic_share,t("Open a table link","فتح رابط طاولة"),this::share);
         content.addView(tables);
-        gap(content,12);
-        link(content,R.drawable.ic_shield,t("Privacy policy","سياسة الخصوصية"),this::privacy);
-        divider(content);
-        link(content,R.drawable.ic_file,t("Terms and conditions","الشروط والأحكام"),() -> browser(Links.SITE+"/terms/"));
-        divider(content);
-        link(content,R.drawable.ic_account,t("Help and contact","المساعدة والتواصل"),() -> browser("mailto:info@elements.com.qa"));
-        if (session) {
-            gap(content,10);
-            content.addView(button(t("Sign out","تسجيل الخروج"),this::signOut));
-        }
         gap(content,14);
         link(content,R.drawable.ic_close,t("Delete account","حذف الحساب"),() -> openWeb(Links.DELETE));
         content.addView(info(t("Confirm deletion with a fresh email code. Deletion is immediate unless wallet credit, active tickets or bookings, or a pending payment or refund require staff review. Your account stays active during review.",
@@ -333,20 +488,26 @@ public final class MainActivity extends ElementsActivity {
         if (signingOut) return;
         String cookie = ElementsData.session();
         signingOut = true;
+        syncGeneration++;
+        root.removeCallbacks(refresh);
+        resetCustomer();
         worker.execute(() -> {
             try {
                 ElementsData.signOut(cookie);
                 runOnUiThread(() -> {
-                    signingOut = false;
-                    if (!ElementsData.session().equals(cookie)) return;
-                    CookieManager.getInstance().removeAllCookies(done -> {
-                        CookieManager.getInstance().flush();
-                        if (!isDestroyed()) tab(4);
+                    CustomerSync.clearRevoked(cookie,() -> {
+                        signingOut = false;
+                        if (isDestroyed()) return;
+                        if (page == 4) tab(4);
+                        refreshCustomer();
                     });
                 });
             } catch(Exception e) {
                 runOnUiThread(() -> {
                     signingOut = false;
+                    if (isDestroyed()) return;
+                    if (page == 4) tab(4);
+                    refreshCustomer();
                     message(t("Sign out failed. Check your connection and retry.","تعذّر تسجيل الخروج. تحقّق من اتصالك وأعد المحاولة."));
                 });
             }
@@ -392,7 +553,7 @@ public final class MainActivity extends ElementsActivity {
     private void tickets() {
         title(content,t("YOUR PASSES","بطاقات الدخول"),t("My tickets","تذاكري"));
         String cookie = ElementsData.session();
-        if (cookie.isEmpty()) { signIn(); return; }
+        if (cookie.isEmpty() || signingOut) { signIn(); return; }
         int issued = generation;
         ProgressBar loading = new ProgressBar(this);
         content.addView(loading);
@@ -419,7 +580,10 @@ public final class MainActivity extends ElementsActivity {
                 runOnUiThread(() -> {
                     if (issued != generation) return;
                     content.removeView(loading);
-                    if (error instanceof ElementsData.Expired) signIn();
+                    if (error instanceof ElementsData.Expired) {
+                        signIn();
+                        if (cookie.equals(ElementsData.session()) && active) refreshCustomer();
+                    }
                     else {
                         content.addView(info(t("Couldn’t load tickets. Check your connection.","تعذّر تحميل التذاكر. تحقّق من اتصالك.")));
                         gap(content,12);
@@ -433,7 +597,7 @@ public final class MainActivity extends ElementsActivity {
     private void signIn() {
         content.addView(info(t("Sign in to see your tickets and entry codes.","سجّل الدخول لعرض تذاكرك ورموز الدخول.")));
         gap(content,15);
-        content.addView(button(t("Sign in or register","تسجيل الدخول أو إنشاء حساب"),() -> openWeb("profile/")));
+        content.addView(button(t("Sign in or register","تسجيل الدخول أو إنشاء حساب"),() -> openWeb("sign-in/")));
     }
 
     private LinearLayout pass(JSONObject ticket) {
@@ -454,6 +618,7 @@ public final class MainActivity extends ElementsActivity {
         gap(card,8);
         card.addView(info(ticket.optString("date")));
         card.addView(info(ticket.optString("venue")));
+        if (ready) EventCalendar.addTicket(this,card,ticket,worker);
         if (ready && ticket.optLong("id") > 0) {
             gap(card,16);
             divider(card);

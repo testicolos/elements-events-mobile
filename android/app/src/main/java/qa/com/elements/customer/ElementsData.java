@@ -2,7 +2,6 @@ package qa.com.elements.customer;
 
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
-import android.webkit.CookieManager;
 
 import org.json.JSONArray;
 import org.json.JSONObject;
@@ -34,18 +33,21 @@ final class ElementsData {
     private ElementsData() {}
 
     static String session() {
-        String values = CookieManager.getInstance().getCookie(Links.ROOT + "api/mobile/v1/tickets");
-        if (values != null) {
-            for (String raw : values.split(";")) {
-                if (raw.trim().matches("ee_ticketing_session=[0-9a-f]{64}")) return raw.trim();
-            }
-        }
-        return "";
+        return CustomerSync.cookie("ee_ticketing_session");
+    }
+
+    static boolean allowed(String path,String cookie) {
+        if (!path.startsWith("/events/")) return false;
+        if (cookie.isEmpty()) return true;
+        if (cookie.matches("ee_ticketing_guest_cart=[0-9a-f]{64}")) return "/events/".equals(path);
+        if (!cookie.matches("ee_ticketing_session=[0-9a-f]{64}")) return false;
+        return path.matches("/events/api/mobile/v1/tickets(?:\\?lang=(?:ar|en)|/[1-9][0-9]*/qr)?")
+                || path.equals(API+"cart") || path.equals(API+"account") || path.equals("/events/")
+                || path.equals("/events/api/booth-approvals/") || path.equals("/events/booth-requests/");
     }
 
     static byte[] fetch(String path, String cookie, int limit) throws IOException {
-        if (!path.startsWith("/events/") || !cookie.isEmpty() && !path.startsWith(API + "tickets"))
-            throw new IOException("Invalid request");
+        if (!allowed(path,cookie)) throw new IOException("Invalid request");
         HttpsURLConnection connection = (HttpsURLConnection) new URL(Links.SITE + path).openConnection();
         connection.setConnectTimeout(10000);
         connection.setReadTimeout(16000);
@@ -54,7 +56,7 @@ final class ElementsData {
         if (!cookie.isEmpty()) connection.setRequestProperty("Cookie", cookie);
         try {
             int status = connection.getResponseCode();
-            if (status == 401 || status == 403) throw new Expired();
+            if (status == 401) throw new Expired();
             if (status != 200 || connection.getContentLengthLong() > limit) throw new IOException("Unavailable");
             try (InputStream in = connection.getInputStream(); ByteArrayOutputStream bytes = new ByteArrayOutputStream()) {
                 byte[] buffer = new byte[8192];
@@ -84,7 +86,17 @@ final class ElementsData {
                 body.write("{}".getBytes(StandardCharsets.UTF_8));
             }
             int status = connection.getResponseCode();
-            if (status != 200 && status != 401) throw new IOException("Could not end session");
+            if (status == 401) return;
+            if (status != 200) throw new IOException("Could not end session");
+            try (InputStream in=connection.getInputStream(); ByteArrayOutputStream out=new ByteArrayOutputStream()) {
+                byte[] buf=new byte[1024];
+                for (int n;(n=in.read(buf))!=-1;) {
+                    if (out.size()+n>8192) throw new IOException("Invalid logout response");
+                    out.write(buf,0,n);
+                }
+                if (!Boolean.TRUE.equals(new JSONObject(out.toString("UTF-8")).opt("success")))
+                    throw new IOException("Logout not confirmed");
+            } catch (org.json.JSONException invalid) { throw new IOException("Invalid logout response"); }
         } finally { connection.disconnect(); }
     }
 
