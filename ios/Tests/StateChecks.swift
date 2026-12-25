@@ -3,6 +3,17 @@ import Foundation
 @main
 struct StateChecks {
     static func main() throws {
+        for result in ["failed", "paid", "cancelled", "expired", "refunded", "refund_pending"] {
+            precondition(CheckoutPresentation.resolve(result, userClosed: true, alreadyOffered: false) == .finished)
+        }
+        for result in ["pending", "checking", "canCancel"] {
+            precondition(CheckoutPresentation.resolve(result, userClosed: false, alreadyOffered: false) == .wait)
+        }
+        precondition(CheckoutPresentation.resolve("canCancel", userClosed: true, alreadyOffered: false) == .askBeforeCancelling)
+        precondition(CheckoutPresentation.resolve("canCancel", userClosed: true, alreadyOffered: true) == .wait)
+        precondition(CheckoutPresentation.resolve(nil, userClosed: false, alreadyOffered: false) == .unavailable)
+        precondition(CheckoutPresentation.resolve("success", userClosed: false, alreadyOffered: false) == .unavailable)
+        precondition(CheckoutPresentation.interval(0) == 4 && CheckoutPresentation.interval(1000) == 30)
         func quantity(_ json: String) throws -> Int? {
             try JSONDecoder().decode(CartSummary.self, from: Data(json.utf8)).count
         }

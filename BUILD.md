@@ -17,12 +17,18 @@ xcodebuild build -project ios/ElementsCustomer.xcodeproj -scheme ElementsCustome
 
 Use `cd ios && bash Tests/Verify.sh` for an unsigned rebuild, Swift checks and iPhone Simulator screenshots. Run from a clean extraction with a disposable simulator and the Ruby xcodeproj gem installed. The test runner adds its UI test target only to a temporary copy. It archives the normal simulator app before compiling synthetic account responses for the UI test. The optional browser checks use `node Tests/bridge.cjs` with Playwright and WebKit installed. The test copies are never used for distribution.
 
+## Matching the build to the source
+
+Use the full revision in the Actions run and the source-revision.txt file inside the unsigned-iphone artifact. The device IPA is for BrowserStack test signing. The iPhone-checks artifact from the same run includes the matching unmodified Simulator app. The disposable UI tests exercise the app with simulated checkout and member data. They do not verify live authorization or settlement.
+
+Card entry uses an isolated WebKit window with no injected scripts or customer session. A top-level Elements callback dismisses it and the original customer view requests its stored result. Never use a callback status as proof. Keep the foreground result view covered while the server is still deciding. A verified failure must end the attempt without Retry or automatic cart restoration. Explicit cancellation of an unpaid reservation is a separate action. Verify issuer redirects, 3DS, Apple Pay availability and cancellation on a controlled physical device before submission.
+
 ## Release gates
 
-- Get approval for any separate payment-service patch only after sandbox testing with the same deployment as the candidate. Recheck Safari and Android against staging before any server rollout. Keep production keys, callback endpoints and merchant settings unchanged.
+- Verify the matching server release and no-retry rules with isolated fixtures and obtain separate approval for any payment-service deployment. Recheck Safari and Android against staging before any server rollout. Keep production keys, callback endpoints and merchant settings unchanged.
 - Test the original iPhone symptom on a signed installation. Include several background cycles, a lock and unlock, switching apps during checkout and a long suspend. Confirm the selected event, typed fields, signed session, tickets and cart recover. For a terminated WebKit process, verify GET-only recovery, with no repeated money movement.
 - Verify Google and an equivalent privacy-preserving sign-in option under [Apple guideline 4.8](https://developer.apple.com/app-store/review/guidelines/#login-services). The Google flow is available in Debug. It stays hidden in Release until the alternative is implemented and verified. Read `ios/Tests/AUTH.md`. Never enable a build flag solely to expose the button.
-- Use isolated test accounts with authorized staging and a sandbox merchant for checkout. The ordinary project points at production. Do not use it to create test orders on production. Complete successful, declined, cancelled, expired, lost-network and late-return cases, including a retry and a duplicate webhook. Check the expected order, inventory, wallet and one ticket issuance before approval.
+- Use offline fixtures for payment tests. The ordinary project points at production. Do not use it to create test orders on production. Complete successful, declined, cancelled, expired, lost-network and late-return cases, including blocked retries, no automatic add-back after failure and duplicate webhook delivery. Check the expected order, inventory, wallet and one ticket issuance before approval.
 - Check profile, language, consent, privacy, account deletion access, table links, tickets and calendar on supported iPhones. Verify iOS 17 and current releases, larger text, landscape and a compact phone. Do not transfer funds, delete real accounts or submit real charges in QA.
 
 ## Build a signed archive after clearance

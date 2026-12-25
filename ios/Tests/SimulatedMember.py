@@ -51,8 +51,8 @@ replace('        var request = input', r'''        if ProcessInfo.processInfo.ar
         var request = input''')
 source.write_text(text)
 
-# The test page contains no external links or resources. Even if submit
-# handling fails the CSP forbids any actual form submission.
+# Inline pages have no external resources. The hosted callback is a
+# navigation intercepted by the real delegate with a deny-all fallback.
 source = root / 'ElementsCustomer/EventBrowser.swift'
 text = source.read_text()
 replace('        return await CheckoutPolicyClient.currentHost()', '''        if fixture {
@@ -61,9 +61,15 @@ replace('        return await CheckoutPolicyClient.currentHost()', '''        if
         }
         return await CheckoutPolicyClient.currentHost()''')
 replace('    private func start() {', r'''    let fixture = ProcessInfo.processInfo.arguments.contains("-TestCheckout")
+    // Only this disposable app process remembers a failure across closing
+    // the web screen and opening a fresh cart. Each test launches anew.
+    private static var fixtureDeclined = false
     private var handoffs = 0
     private var reads = 0
     private var inlinePage: URL?
+    private var fixturePaymentURL: URL {
+        URL(string: "https://api.skipcash.app/pay/00000000-0000-4000-8000-00000000000\(handoffs)")!
+    }
     private func renderFixture(_ url: URL) {
         if handoffs == 0 { UserDefaults.standard.removeObject(forKey: "fixture.paymentConfirmed") }
         let body: String
@@ -78,8 +84,11 @@ replace('    private func start() {', r'''    let fixture = ProcessInfo.processI
             }
         } else if url.path.contains("payment-return") {
             reads += 1
-            if handoffs == 2 {
-                body = #"<section data-payment-result="failed"><h1>Payment failed</h1><a href="checkout-fixture://open">Retry payment</a></section>"#
+            if LiveLinks.returnID(url) != UUID(uuidString: fixturePaymentURL.lastPathComponent) {
+                body = "<h1>Unexpected payment identity</h1>"
+            } else if handoffs == 2 {
+                Self.fixtureDeclined = true
+                body = #"<section data-payment-result="failed"><h1>Payment failed</h1></section>"#
             } else if handoffs == 3 && reads > 1 {
                 UserDefaults.standard.set(true, forKey: "fixture.paymentConfirmed")
                 body = #"<section data-payment-result="paid"><h1>Payment successful</h1><p>One test ticket issued.</p></section>"#
@@ -94,6 +103,9 @@ replace('    private func start() {', r'''    let fixture = ProcessInfo.processI
                 </form></section>
                 """
             }
+        } else if Self.fixtureDeclined && url.path == "/events/cart" {
+            handoffs = 2
+            body = "<h1>New cart</h1><p>Doha matinee</p><a href='checkout-fixture://open'>Open checkout</a>"
         } else {
             body = "<h1>" + (handoffs == 0 ? "Cart" : "Cart restored") + "</h1><p>Doha evening</p><a href='checkout-fixture://open'>Open checkout</a>"
         }
@@ -130,17 +142,29 @@ replace('        guard let url = action.request.url else { decisionHandler(.canc
             reads = 0
             // Only a Swift value used by the real policy below. The WK request
             // always uses the non-network test scheme and is cancelled.
-            url = URL(string: "https://api.skipcash.app/pay/00000000-0000-4000-8000-00000000000\(handoffs)")!
+            url = fixturePaymentURL
         }''')
 replace('        guard response.isForMainFrame else', '''        if fixture { decisionHandler(response.response is HTTPURLResponse ? .cancel : .allow); return }
         guard response.isForMainFrame else''')
-replace('                PaymentBrowser(payment: payment, presented: $browser.payment).ignoresSafeArea(edges: .bottom)', '''                if browser.fixture {
-                    Spacer()
-                    Text("Offline checkout fixture").font(.headline)
-                    Text("No funds, card or provider connection.").font(.footnote)
-                    Button("Fixture Done") { browser.payment = nil }.buttonStyle(.borderedProminent)
-                    Spacer()
-                } else {
-                    PaymentBrowser(payment: payment, presented: $browser.payment).ignoresSafeArea(edges: .bottom)
-                }''')
+# Exercise the real isolated browser and callback policy. A different ID
+# and a forged success flag must never select the attempt or the result.
+load = '        web.load(URLRequest(url: payment.url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 30))'
+replace(load, '''        if ProcessInfo.processInfo.arguments.contains("-TestCheckout") {
+            web.loadHTMLString("""
+                <!doctype html><meta name="viewport" content="width=device-width,initial-scale=1">
+                <meta http-equiv="Content-Security-Policy" content="default-src 'none'; form-action 'none'; base-uri 'none'; style-src 'unsafe-inline'">
+                <style>body{font:18px -apple-system;background:#121212;color:white;padding:24px}small{color:#bbb}a{display:block;color:white;background:#ba202c;padding:14px;border-radius:10px;text-align:center}</style>
+                <main><small>OFFLINE TEST • No payment</small><h1>Hosted checkout</h1>
+                <p>No card or provider connection.</p>
+                <a href="https://elements.com.qa/events/payment-return/?paymentId=00000000-0000-4000-8000-000000000099&amp;status=success">Simulate return</a></main>
+                """, baseURL: nil)
+        } else {
+    ''' + load + '''
+        }''')
+marker = '        // Bank and 3DS pages may open a secure popup.'
+replace(marker, '''        if ProcessInfo.processInfo.arguments.contains("-TestCheckout") {
+            decisionHandler(target.absoluteString == "about:blank" ? .allow : .cancel)
+            return
+        }
+''' + marker)
 source.write_text(text)

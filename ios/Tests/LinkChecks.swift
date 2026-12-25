@@ -69,6 +69,24 @@ struct LinkChecks {
         precondition(!LiveLinks.isShareMessage(whatsapp.url!, from: nil))
         whatsapp.queryItems = [URLQueryItem(name: "text", value: "https://example.org/")]
         precondition(!LiveLinks.isShareMessage(whatsapp.url!, from: owner))
+        let original = URL(string: expected)!
+        for suffix in ["", "?id=" + id, "?paymentId=76ccb80a-e3c2-4d18-805d-b6f70fdd926f&status=success",
+                       "?status=failed&next=https%3A%2F%2Fexample.org"] {
+            let callback = URL(string: "https://elements.com.qa/events/payment-return/" + suffix)!
+            precondition(LiveLinks.endsHostedCheckout(callback, awaiting: original, topLevel: true))
+            precondition(!LiveLinks.endsHostedCheckout(callback, awaiting: original, topLevel: false))
+            precondition(!LiveLinks.endsHostedCheckout(callback, awaiting: cart, topLevel: true))
+            precondition(!LiveLinks.endsHostedCheckout(callback, awaiting: share, topLevel: true))
+        }
+        let splitReturn = LiveLinks.page("table-return/" + String(repeating: "a", count: 32) + "/")
+        precondition(LiveLinks.endsHostedCheckout(splitReturn, awaiting: share, topLevel: true))
+        precondition(!LiveLinks.endsHostedCheckout(splitReturn, awaiting: original, topLevel: true))
+        for bad in ["http://elements.com.qa/events/payment-return/", "https://elements.com.qa.example.org/events/payment-return/",
+                    "https://elements.com.qa:444/events/payment-return/", "https://name@elements.com.qa/events/payment-return/",
+                    "https://elements.com.qa/events/payment-%72eturn/", "https://elements.com.qa/events/payment-return/extra",
+                    "https://elements.com.qa/events/payment-return/#other", "https://elements.com.qa/events/sign-in/"] {
+            precondition(!LiveLinks.endsHostedCheckout(URL(string: bad)!, awaiting: original, topLevel: true))
+        }
         let retry = "payment-return/?id=665f1ffa-89a7-481e-bdb6-f2f4f7bb031c&lang=ar"
         for path in ["cart", "cart/", "cart/?back=%2Fevents%2F&lang=ar",
                      "payment-return", "payment-return/", retry,
@@ -112,6 +130,6 @@ struct LinkChecks {
         precondition(ar.query == "lang=ar" && LiveLinks.localized(ar, arabic: false).query == "lang=en")
         let api = LiveLinks.page("api/mobile/v1/tickets")
         precondition(LiveLinks.localized(api, arabic: true) == api)
-        print("PASS active checkout policy, customer routes, wallet, table links, sharing and hosted payment handoff")
+        print("PASS active checkout policy, customer routes, wallet, table links, sharing and isolated automatic return")
     }
 }

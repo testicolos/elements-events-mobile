@@ -91,3 +91,22 @@ struct BrowserRecovery {
         reset(to: status ?? LiveLinks.recoveryPage(for: source))
     }
 }
+
+// A gateway redirect never supplies proof. The state comes from the
+// authenticated Elements result document for the original attempt.
+enum CheckoutPresentation: Equatable {
+    case wait, askBeforeCancelling, finished, unavailable
+
+    static func resolve(_ state: String?, userClosed: Bool, alreadyOffered: Bool) -> Self {
+        switch state {
+        case "canCancel" where userClosed && !alreadyOffered: return .askBeforeCancelling
+        case "checking", "pending", "canCancel": return .wait
+        case "failed", "paid", "cancelled", "expired", "refunded", "refund_pending": return .finished
+        default: return .unavailable
+        }
+    }
+
+    static func interval(_ index: Int) -> Int {
+        [4, 6, 10, 15, 20, 30][min(max(index, 0), 5)]
+    }
+}

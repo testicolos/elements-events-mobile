@@ -132,6 +132,19 @@ enum LiveLinks {
         return URL(string: "https://elements.com.qa/events/payment-return/?id=" + id)
     }
 
+    // A top-level return is only a wake-up signal. A declined card can
+    // have a different UUID. Never forward the callback's query, status,
+    // amount, account, URL or fragment to the authenticated customer view.
+    static func endsHostedCheckout(_ target: URL, awaiting original: URL, topLevel: Bool) -> Bool {
+        guard topLevel, let parts = trusted(target, host: "elements.com.qa"),
+              parts.fragment == nil, isCustomerPage(original) else { return false }
+        if returnID(original) != nil {
+            return ["/events/payment-return/", "/events/payment-return"].contains(parts.path)
+        }
+        return original.path.hasPrefix("/events/table-share/") &&
+            parts.path.range(of: #"^/events/table-return/[a-f0-9]{32}/?$"#, options: .regularExpression) != nil
+    }
+
     // Only an Elements status page for the exact dismissed attempt may
     // trigger the native cancellation prompt. Keep the web controls intact.
     static func returnID(_ url: URL) -> UUID? {
