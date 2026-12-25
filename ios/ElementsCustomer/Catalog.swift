@@ -3,7 +3,7 @@ import Foundation
 import FoundationNetworking
 #endif
 
-struct CatalogEvent: Identifiable, Sendable {
+struct CatalogEvent: Identifiable, Sendable, Equatable {
     let id: String
     let title: String
     let venue: String
@@ -49,7 +49,7 @@ struct CatalogPage: Sendable {
         for section in html.components(separatedBy: "data-ee-category-panel=") {
             let cards = section.fields(#"<article\b[^>]*class="ee-event-card"[^>]*>(.*?)</article>"#)
             if cards.count >= 4,
-               let category = section.fields(#"href="/events/category/([a-z0-9][a-z0-9-]{0,99})/?""#).first {
+               let category = section.fields(#"href="/events/category/([a-z0-9][a-z0-9-]{0,99})/?(?:\?[^"]*)?""#).first {
                 page.more.append("category/" + category)
             }
             for card in cards {
@@ -74,10 +74,17 @@ struct CatalogPage: Sendable {
         return page
     }
 
-    static func publicHTML(_ url: URL) async throws -> String {
+    // Revalidate identical public URLs after a publish or poster replacement.
+    // Leave cookies and all WebKit storage untouched.
+    static func freshRequest(_ url: URL) -> URLRequest {
         var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 15)
         request.httpShouldHandleCookies = false
-        let (data, response) = try await URLSession.shared.data(for: request)
+        request.setValue("no-cache", forHTTPHeaderField: "Cache-Control")
+        return request
+    }
+
+    static func publicHTML(_ url: URL) async throws -> String {
+        let (data, response) = try await URLSession.shared.data(for: freshRequest(url))
         guard let http = response as? HTTPURLResponse, http.statusCode == 200, http.url == url,
               http.mimeType == "text/html", let body = String(data: data, encoding: .utf8) else {
             throw URLError(.badServerResponse)
@@ -85,12 +92,12 @@ struct CatalogPage: Sendable {
         return body
     }
 
-    static func load(arabic: Bool) async throws -> [CatalogEvent] {
-        let page = try await parse(publicHTML(url(arabic: arabic)))
+    static func load(arabic: Bool, fetch: (URL) async throws -> String = CatalogPage.publicHTML) async throws -> [CatalogEvent] {
+        let page = try await parse(fetch(url(arabic: arabic)))
         var events = page.events
         for path in Set(page.more) {
             try Task.checkCancellation()
-            let extra = try await parse(publicHTML(url(path: path, arabic: arabic)))
+            let extra = try await parse(fetch(url(path: path, arabic: arabic)))
             events += extra.events
         }
         var seen: Set<String> = []
@@ -119,16 +126,30 @@ extension String {
 
 #if os(iOS)
 import SwiftUI
+import UIKit
 
 struct CatalogView: View {
     let arabic: Bool
     let savedOnly: Bool
+    let visible: Bool
     let onOpen: (URL) -> Void
 
     @State private var query = ""
     @State private var events: [CatalogEvent]?
     @State private var failed = false
     @State private var revision = UUID()
+    @State private var posterRevision = UUID()
+    @State private var refreshing = false
+    @State private var contentLanguage: Bool?
+    private struct RefreshContext: Equatable {
+        var active: Bool
+        var arabic: Bool
+        var savedOnly: Bool
+    }
+    private var context: RefreshContext {
+        RefreshContext(active: visible && phase == .active, arabic: arabic, savedOnly: savedOnly)
+    }
+    private var refreshInterval: Int { 30 }
     @AppStorage("elements.savedEvents") private var stored = ""
     @Environment(\.scenePhase) private var phase
 
@@ -140,17 +161,23 @@ struct CatalogView: View {
         stored = ids.sorted().joined(separator: ",")
     }
 
-    @MainActor private func refresh() async {
+    @MainActor private func refresh(automatic: Bool = false) async {
+        guard context.active, !Task.isCancelled, !automatic || !refreshing else { return }
         let requestID = UUID()
         revision = requestID
-        failed = false
+        refreshing = true
+        defer { if revision == requestID { refreshing = false } }
+        if !automatic { failed = false }
         do {
             let fresh = try await CatalogPage.load(arabic: arabic)
             guard !Task.isCancelled, revision == requestID else { return }
-            events = fresh
+            if events != fresh { events = fresh }
+            posterRevision = requestID
+            failed = false
         } catch {
             guard !Task.isCancelled, revision == requestID else { return }
-            failed = true
+            // Keep previously loaded cards and the user's scroll position.
+            if !automatic || events == nil { failed = true }
         }
     }
 
@@ -191,13 +218,22 @@ struct CatalogView: View {
         }
         .scrollDismissesKeyboard(.interactively)
         .refreshable { await refresh() }
-        .task(id: arabic) {
-            events = nil
-            query = ""
+        .task(id: context) {
+            // SwiftUI cancels the old loop on backgrounding, covering the
+            // list, or changing tabs/languages. Reject even late manual reads.
+            guard !Task.isCancelled else { return }
+            revision = UUID()
+            refreshing = false
+            guard context.active else { return }
+            if contentLanguage != arabic {
+                contentLanguage = arabic
+                events = nil
+            }
             await refresh()
-        }
-        .onChange(of: phase) { old, new in
-            if old == .inactive && new == .active && events != nil { Task { await refresh() } }
+            while !Task.isCancelled {
+                do { try await Task.sleep(for: .seconds(refreshInterval)) } catch { return }
+                await refresh(automatic: true)
+            }
         }
         .environment(\.layoutDirection, arabic ? .rightToLeft : .leftToRight)
     }
@@ -226,16 +262,9 @@ struct CatalogView: View {
             Button { onOpen(destination) } label: {
                 VStack(alignment: .leading, spacing: 0) {
                     if let poster = event.poster {
-                        AsyncImage(url: poster) { state in
-                            if let image = state.image {
-                                image.resizable().scaledToFit()
-                            } else {
-                                Image("ElementsMark").resizable().scaledToFit().frame(width: 58, height: 58)
-                                    .frame(maxWidth: .infinity).frame(height: 196)
-                                    .background(Color.black.opacity(0.3))
-                            }
-                        }
-                        .accessibilityHidden(true)
+                        CatalogPoster(url: poster, revision: posterRevision, active: context.active)
+                            .id(poster)
+                            .accessibilityHidden(true)
                     }
                     VStack(alignment: .leading, spacing: 8) {
                         Label(event.schedule(arabic: arabic), systemImage: "calendar")
@@ -281,6 +310,46 @@ struct CatalogView: View {
         .background(Color.white.opacity(0.07))
         .clipShape(RoundedRectangle(cornerRadius: 19))
         .overlay(RoundedRectangle(cornerRadius: 19).strokeBorder(Color.white.opacity(0.1)).allowsHitTesting(false))
+    }
+}
+
+// A replacement upload may keep the same image URL. Only update visible
+// artwork and keep the previous image on screen until fresh bytes arrive.
+private struct CatalogPoster: View {
+    let url: URL
+    let revision: UUID
+    let active: Bool
+    @State private var image: UIImage?
+    @State private var lastData: Data?
+    @State private var onscreen = false
+    @State private var loaded: UUID?
+
+    var body: some View {
+        ZStack {
+            if let image {
+                Image(uiImage: image).resizable().scaledToFit()
+            } else {
+                Image("ElementsMark").resizable().scaledToFit().frame(width: 58, height: 58)
+                    .frame(maxWidth: .infinity).frame(height: 196)
+                    .background(Color.black.opacity(0.3))
+            }
+        }
+        .onAppear { onscreen = true }
+        .onDisappear { onscreen = false }
+        .task(id: active && onscreen ? revision : nil) {
+            guard active, onscreen, loaded != revision else { return }
+            do {
+                let (data, response) = try await URLSession.shared.data(for: CatalogPage.freshRequest(url))
+                guard !Task.isCancelled, let http = response as? HTTPURLResponse,
+                      http.statusCode == 200, http.url == url, http.mimeType?.hasPrefix("image/") == true else { return }
+                if lastData != data {
+                    guard let decoded = UIImage(data: data) else { return }
+                    lastData = data
+                    image = decoded
+                }
+                loaded = revision
+            } catch { /* Preserve artwork on temporary network failures. */ }
+        }
     }
 }
 #endif

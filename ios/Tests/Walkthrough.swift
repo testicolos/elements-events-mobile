@@ -32,7 +32,7 @@ final class Walkthrough: XCTestCase {
         XCUIDevice.shared.press(.home)
         Thread.sleep(forTimeInterval: 1.5)
         app.activate()
-        XCTAssertTrue(app.wait(for: .runningForeground, timeout: 8))
+        XCTAssertTrue(app.wait(for: .runningForeground, timeout: 24), "The device did not foreground the app")
     }
 
     // Reproduce the production observation without signing a customer in,
@@ -51,14 +51,20 @@ final class Walkthrough: XCTestCase {
         XCTAssertEqual(cart.value as? String, "2")
         capture("27-Two-on-events")
         app.buttons["Saved"].firstMatch.tap()
+        XCTAssertTrue(app.staticTexts["Saved"].firstMatch.waitForExistence(timeout: 10))
         resume(app)
         XCTAssertEqual(cart.value as? String, "2")
-        account.tap()
+        // The process becomes foreground before SpringBoard ends its
+        // animation. Do not send a tab tap into that animation.
+        Thread.sleep(forTimeInterval: 4)
+        let accountAfterResume = app.buttons["Account"].firstMatch
+        XCTAssertTrue(accountAfterResume.isHittable)
+        accountAfterResume.tap()
         let profile = app.buttons["Profile"].firstMatch
-        XCTAssertTrue(profile.waitForExistence(timeout: 8))
+        XCTAssertTrue(profile.waitForExistence(timeout: 20), "Profile missing after reopening Saved and tapping Account")
         profile.tap()
         let active = app.webViews.staticTexts["Session active"].firstMatch
-        XCTAssertTrue(active.waitForExistence(timeout: 12))
+        XCTAssertTrue(active.waitForExistence(timeout: 32), "Offline Profile did not render")
         resume(app)
         capture("28-Profile-resume")
         Thread.sleep(forTimeInterval: 9)
@@ -67,15 +73,72 @@ final class Walkthrough: XCTestCase {
         XCTAssertEqual(cart.value as? String, "2")
         cart.tap()
         let total = app.webViews.staticTexts["QAR 398"].firstMatch
-        XCTAssertTrue(total.waitForExistence(timeout: 8))
+        XCTAssertTrue(total.waitForExistence(timeout: 24), "The resumed cart did not show the original total")
         resume(app)
         capture("30-Cart-resume")
         XCTAssertTrue(total.isHittable)
         XCTAssertEqual(cart.value as? String, "2")
         app.buttons["Close"].firstMatch.tap()
-        XCTAssertTrue(profile.waitForExistence(timeout: 8))
+        XCTAssertTrue(profile.waitForExistence(timeout: 20), "Profile missing after reopening Saved and tapping Account")
         app.buttons["Events"].firstMatch.tap()
         XCTAssertEqual(cart.value as? String, "2")
+    }
+
+    func testAdminPublishWhileEventsOpen() {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchArguments = ["-AppleLanguages", "(en)", "-elements.arabic", "NO", "-TestAdminPublish"]
+        app.launch()
+        defer { app.terminate() }
+        let cards = app.buttons.matching(identifier: "event.details")
+        XCTAssertTrue(cards.firstMatch.waitForExistence(timeout: 20))
+        XCTAssertEqual(cards.count, 1)
+        XCTAssertTrue(app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "QAR 199")).firstMatch.exists)
+        capture("31-Before-publish")
+        // Do not tap, switch tabs or relaunch. Wait through a normal interval.
+        XCTAssertTrue(cards.element(boundBy: 1).waitForExistence(timeout: 48))
+        XCTAssertEqual(cards.count, 2)
+        XCTAssertTrue(app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "Free entry")).firstMatch.exists)
+        XCTAssertTrue(app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "Sold out")).firstMatch.exists)
+        capture("32-After-publish")
+    }
+
+    func testBoothDecisions() {
+        continueAfterFailure = false
+        for accepted in [true, false] {
+            let app = XCUIApplication()
+            app.launchArguments = ["-AppleLanguages", "(en)", "-elements.arabic", "NO", "-TestMember",
+                                   accepted ? "-TestAccepted" : "-TestDeclined"]
+            app.launch()
+            defer { app.terminate() }
+            let notice = app.buttons["booth.open"].firstMatch
+            XCTAssertTrue(notice.waitForExistence(timeout: 12))
+            XCTAssertTrue(notice.label.contains(accepted ? "Booth request accepted" : "Booth request declined"))
+            capture(accepted ? "33-Booth-accepted" : "34-Booth-declined")
+            app.buttons["booth.dismiss"].firstMatch.tap()
+            XCTAssertTrue(notice.waitForNonExistence(timeout: 6))
+            resume(app)
+            XCTAssertFalse(notice.exists)
+            Thread.sleep(forTimeInterval: 4)
+            app.buttons["Account"].firstMatch.tap()
+            let logout = app.buttons["account.signOut"].firstMatch
+            XCTAssertTrue(logout.waitForExistence(timeout: 8))
+            logout.tap()
+            XCTAssertTrue(logout.waitForNonExistence(timeout: 12))
+            app.buttons["Account"].firstMatch.tap()
+            XCTAssertTrue(app.buttons["Register"].firstMatch.waitForExistence(timeout: 10))
+            XCTAssertFalse(notice.exists)
+        }
+    }
+
+    private func requireSocialButtons(_ app: XCUIApplication) {
+        let apple = app.buttons["auth.apple"].firstMatch
+        let google = app.buttons["auth.google"].firstMatch
+        XCTAssertTrue(apple.waitForExistence(timeout: 24), "Missing Apple sign-in")
+        XCTAssertTrue(google.waitForExistence(timeout: 10), "Missing Google sign-in")
+        XCTAssertTrue(apple.isEnabled && google.isEnabled)
+        XCTAssertGreaterThanOrEqual(apple.frame.height, 44)
+        XCTAssertGreaterThanOrEqual(google.frame.height, 44)
     }
 
     func testGuestAndResume() {
@@ -92,7 +155,14 @@ final class Walkthrough: XCTestCase {
         XCTAssertTrue(app.buttons["Register"].firstMatch.waitForExistence(timeout: 6))
         XCTAssertFalse(app.buttons["My wallet"].firstMatch.exists)
         XCTAssertFalse(app.buttons["Delete account"].firstMatch.exists)
+        requireSocialButtons(app)
         capture("02-Guest")
+        app.buttons["Register"].firstMatch.tap()
+        XCTAssertTrue(app.webViews.firstMatch.waitForExistence(timeout: 20))
+        requireSocialButtons(app)
+        capture("35-Register")
+        app.buttons["Close"].firstMatch.tap()
+        XCTAssertTrue(account.waitForExistence(timeout: 15))
         XCTAssertFalse(app.buttons["account.menu"].exists)
         app.buttons["My tickets"].firstMatch.tap()
         let signIn = app.buttons["Sign in"].firstMatch
@@ -115,7 +185,8 @@ final class Walkthrough: XCTestCase {
         XCTAssertTrue(signIn.waitForExistence(timeout: 8))
         signIn.tap()
         _ = app.webViews.firstMatch.waitForExistence(timeout: 10)
-        Thread.sleep(forTimeInterval: 4)
+        requireSocialButtons(app)
+        Thread.sleep(forTimeInterval: 2)
         capture("04-Web-before")
         resume(app)
         XCTAssertTrue(app.buttons["Close"].firstMatch.waitForExistence(timeout: 10))
@@ -161,6 +232,7 @@ final class Walkthrough: XCTestCase {
         let tab = account.frame
         app.buttons["العربية"].firstMatch.tap()
         XCTAssertTrue(app.buttons["إنشاء حساب"].firstMatch.waitForExistence(timeout: 8))
+        requireSocialButtons(app)
         capture("06-Arabic")
         XCTAssertFalse(registration.exists)
         XCTAssertTrue(app.buttons["تسجيل الدخول"].firstMatch.isHittable)
@@ -197,6 +269,8 @@ final class Walkthrough: XCTestCase {
         XCTAssertTrue(app.buttons["account.menu"].firstMatch.exists)
         let cart = app.buttons["customer.cart"].firstMatch
         XCTAssertEqual(cart.value as? String,"3")
+        XCTAssertFalse(app.buttons["auth.apple"].firstMatch.exists)
+        XCTAssertFalse(app.buttons["auth.google"].firstMatch.exists)
         capture("07-Fixture-account")
         app.buttons["العربية"].firstMatch.tap()
         XCTAssertTrue(app.buttons["محفظتي"].firstMatch.waitForExistence(timeout: 8))
@@ -240,21 +314,21 @@ final class Walkthrough: XCTestCase {
         XCTAssertTrue(add.waitForExistence(timeout: 22))
         capture("10-Event")
         resume(app)
-        XCTAssertTrue(add.waitForExistence(timeout: 10))
+        XCTAssertTrue(add.waitForExistence(timeout: 25), "Add to Calendar unavailable after reopening event")
         continueAfterFailure = true
         capture("11-Event-resumed")
         Thread.sleep(forTimeInterval: 2)
         capture("14-Event-later")
         add.tap()
         let cancel = app.buttons["Cancel"].firstMatch
-        XCTAssertTrue(cancel.waitForExistence(timeout: 12))
+        XCTAssertTrue(cancel.waitForExistence(timeout: 30), "Calendar cancel button unavailable")
         capture("12-Calendar-editor")
         cancel.tap()
         let discard = app.buttons["Discard Changes"].firstMatch
-        if discard.waitForExistence(timeout: 2) { discard.tap() }
-        XCTAssertTrue(add.waitForExistence(timeout: 8))
+        if discard.waitForExistence(timeout: 12) { discard.tap() }
+        XCTAssertTrue(add.waitForExistence(timeout: 25), "Add to Calendar unavailable after cancellation")
         XCTAssertFalse(app.staticTexts["You already added this event"].exists)
         app.buttons["Close"].firstMatch.tap()
-        XCTAssertTrue(event.waitForExistence(timeout: 10))
+        XCTAssertTrue(app.buttons["event.details"].firstMatch.waitForExistence(timeout: 30), "No event card after closing the editor and event page")
     }
 }

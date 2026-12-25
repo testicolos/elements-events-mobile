@@ -2,7 +2,7 @@ import Foundation
 
 @main
 struct CatalogChecks {
-    static func main() throws {
+    static func main() async throws {
         let card = """
         <article class="ee-event-card">
             <a class="ee-event-card__link" href="/events/night-1?return=%2Fevents%2Fcategory%2Fmusic">
@@ -39,6 +39,30 @@ struct CatalogChecks {
         }
         let empty = try CatalogPage.parse(#"<section class="ee-empty-events"></section>"#)
         precondition(empty.events.isEmpty && (try? CatalogPage.parse("<html></html>")) == nil)
-        print("PASS — localized catalogue, event links, artwork, prices, categories and empty states")
+        let request = CatalogPage.freshRequest(CatalogPage.url(arabic: false))
+        precondition(request.cachePolicy == .reloadIgnoringLocalCacheData && !request.httpShouldHandleCookies)
+        precondition(request.value(forHTTPHeaderField: "Cache-Control") == "no-cache")
+        let added = card.replacingOccurrences(of: "night-1", with: "night-2")
+            .replacingOccurrences(of: "Music &amp; Light", with: "New event")
+        let changed = card.replacingOccurrences(of: "From QAR 199.00", with: "Sold out")
+            .replacingOccurrences(of: "Doha", with: "Lusail")
+        let first = try await CatalogPage.load(arabic: false) { _ in card }
+        let next = try await CatalogPage.load(arabic: false) { _ in changed + added }
+        precondition(first.count == 1 && next.count == 2)
+        precondition(next.contains { $0.id == "night-2" && $0.matches("New event") })
+        precondition(next.contains { $0.venue == "Lusail" && $0.availability == "Sold out" })
+        let overflow = try await CatalogPage.load(arabic: true) { url in
+            precondition(url.query == "lang=ar")
+            if url.path.hasSuffix("category/music") { return added }
+            return row.replacingOccurrences(of: "category/music", with: "category/music?lang=ar")
+                + String(repeating: card, count: 4) + "</section>"
+        }
+        precondition(overflow.count == 2 && overflow.contains { $0.id == "night-2" })
+        let removed = try await CatalogPage.load(arabic: true) { url in
+            precondition(url.query == "lang=ar")
+            return #"<section class="ee-empty-events"></section>"#
+        }
+        precondition(removed.isEmpty)
+        print("PASS — admin publish, edit, removal, cache control, localized catalogue, event links, artwork, prices, categories and empty states")
     }
 }

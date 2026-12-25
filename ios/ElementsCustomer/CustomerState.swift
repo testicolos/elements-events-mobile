@@ -24,6 +24,17 @@ struct CartSummary: Decodable {
     }
 }
 
+struct PendingCheckout: Equatable {
+    let url: URL
+    let source: URL
+    let submission: URL?
+    let generation: Int
+
+    func canValidate(active: Bool, generation: Int, submission: URL?) -> Bool {
+        active && generation == self.generation && submission == self.submission
+    }
+}
+
 struct BrowserRecovery {
     private(set) var safePage: URL
     private(set) var submission: URL?
@@ -51,9 +62,9 @@ struct BrowserRecovery {
         if submission == nil || url.path != submission?.path { safePage = url }
     }
 
-    mutating func beginPayment(_ url: URL, origin: URL?) -> Bool {
+    mutating func beginPayment(_ url: URL, approvedHost: String, origin: URL?) -> Bool {
         guard awaitingReturn == nil,
-              let status = LiveLinks.paymentStatus(for: url, from: submission ?? origin) else { return false }
+              let status = LiveLinks.paymentStatus(approvedHost: approvedHost, for: url, from: submission ?? origin) else { return false }
         awaitingReturn = status
         safePage = status
         submission = nil
@@ -73,8 +84,68 @@ struct BrowserRecovery {
         mayGoBack = false
     }
 
-    mutating func rejectPayment(from origin: URL?) {
+    mutating func rejectPayment(from origin: URL?, candidate: URL? = nil) {
         guard awaitingReturn == nil else { return }
-        reset(to: LiveLinks.recoveryPage(for: submission ?? origin ?? LiveLinks.root))
+        let source = submission ?? origin ?? LiveLinks.root
+        let status = candidate.flatMap { LiveLinks.checkoutRecoveryPage(for: $0, from: source) }
+        reset(to: status ?? LiveLinks.recoveryPage(for: source))
+    }
+}
+
+// A gateway redirect never supplies proof. The state comes from the
+// authenticated Elements result document for the original attempt.
+enum CheckoutPresentation: Equatable {
+    case wait, askBeforeCancelling, finished, unavailable
+
+    static func resolve(_ state: String?, userClosed: Bool, alreadyOffered: Bool) -> Self {
+        switch state {
+        case "canCancel" where userClosed && !alreadyOffered: return .askBeforeCancelling
+        case "checking", "pending", "canCancel": return .wait
+        case "failed", "paid", "cancelled", "expired", "refunded", "refund_pending": return .finished
+        default: return .unavailable
+        }
+    }
+
+    static func interval(_ index: Int) -> Int {
+        [4, 6, 10, 15, 20, 30][min(max(index, 0), 5)]
+    }
+}
+
+// Read only the current booth list's server-rendered row attributes. The
+// unread marker distinguishes a staff decision from payment status alone.
+struct BoothDecisions: Equatable, Sendable {
+    let accepted: Set<Int>
+    let declined: Set<Int>
+
+    static func read(_ html: String) -> BoothDecisions {
+        let empty = BoothDecisions(accepted: [], declined: [])
+        guard html.utf8.count <= 2_000_000 else { return empty }
+        let inert = #"(?is)<!--.*?(?:-->|\z)|<(script|style|template|textarea)\b.*?(?:</\1\s*>|\z)"#
+        let text = html.replacingOccurrences(of: inert, with: " ", options: .regularExpression) as NSString
+        // Capture the order even on a seen or malformed row. Any repeated
+        // order is ambiguous. Only an exact, matching marker supplies a state.
+        let pattern = #"<li class="ee-card ee-order ee-order-history__order" data-order-id="([1-9][0-9]{0,18})"(?: data-booth-status="([a-z-]{1,32})" data-ee-approval-id="\1">|[^<>]{0,192}>)"#
+        guard let expression = try? NSRegularExpression(pattern: pattern) else { return empty }
+        let rows = expression.matches(in: text as String, range: NSRange(location: 0, length: text.length))
+        guard rows.count <= 25 else { return empty }
+        var seen = Set<Int>()
+        var accepted = Set<Int>()
+        var declined = Set<Int>()
+        for row in rows {
+            guard let id = Int(text.substring(with: row.range(at: 1))) else { continue }
+            guard seen.insert(id).inserted else {
+                accepted.remove(id)
+                declined.remove(id)
+                continue
+            }
+            let status = row.range(at: 2)
+            guard status.location != NSNotFound else { continue }
+            switch text.substring(with: status) {
+            case "approved", "awaiting-payment", "checking-payment", "paid": accepted.insert(id)
+            case "declined", "rejected": declined.insert(id)
+            default: break
+            }
+        }
+        return BoothDecisions(accepted: accepted, declined: declined)
     }
 }

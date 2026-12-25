@@ -9,6 +9,20 @@ if [[ -n "${GITHUB_ACTIONS:-}" ]]; then
 fi
 xcodebuild -version | tee "$output/xcode.txt"
 plutil -lint ElementsCustomer.xcodeproj/project.pbxproj
+if [[ "${1:-}" != "--tests" ]]; then
+  xcodebuild build -project ElementsCustomer.xcodeproj -scheme ElementsCustomer -configuration Release -destination 'generic/platform=iOS' -derivedDataPath "$tmp/Device" CODE_SIGNING_ALLOWED=NO -quiet
+  release="$tmp/Device/Build/Products/Release-iphoneos/ElementsCustomer.app"
+  ditto -c -k --keepParent "$release" "$output/Unsigned-iPhoneOS.zip"
+  plutil -p "$release/Info.plist" | grep -E 'CFBundle(Identifier|ShortVersionString|Version)' | tee "$output/release.txt"
+  if [[ "${1:-}" == "--device" ]]; then
+    mkdir -p "$tmp/QA/Payload"
+    ditto "$release" "$tmp/QA/Payload/ElementsCustomer.app"
+    ditto -c -k --keepParent "$tmp/QA/Payload" "$tmp/Elements-device.ipa"
+    git rev-parse HEAD > "$tmp/source-revision.txt"
+    shasum -a 256 "$tmp/Elements-device.ipa"
+    exit 0
+  fi
+fi
 device=$(xcrun simctl list devices available -j | python3 -c 'import json,sys
 devices=json.load(sys.stdin)["devices"]
 print(next(d["udid"] for k in sorted(devices,reverse=True) if ".iOS-" in k for d in devices[k] if d["name"] in ["iPhone 17","iPhone 16","iPhone 16e","iPhone 15","iPhone 17 Pro","iPhone 16 Pro"]))')
@@ -22,10 +36,6 @@ for file in LinkChecks CatalogChecks StateChecks CalendarChecks AuthChecks; do
 done
 ) &
 contract_pid=$!
-xcodebuild build -project ElementsCustomer.xcodeproj -scheme ElementsCustomer -configuration Release -destination 'generic/platform=iOS' -derivedDataPath "$tmp/Device" CODE_SIGNING_ALLOWED=NO -quiet
-release="$tmp/Device/Build/Products/Release-iphoneos/ElementsCustomer.app"
-ditto -c -k --keepParent "$release" "$output/Unsigned-iPhoneOS.zip"
-plutil -p "$release/Info.plist" | grep -E 'CFBundle(Identifier|ShortVersionString|Version)' | tee "$output/release.txt"
 # Add UI target only in a disposable folder.
 cp -R "$PWD/ElementsCustomer.xcodeproj" "$tmp/ElementsCustomer.xcodeproj"
 cp -R ElementsCustomer Tests "$tmp/"
@@ -43,7 +53,7 @@ ditto -c -k --keepParent "$tmp/UICheck/Build/Products/Debug-iphonesimulator/Elem
 ELEMENTS_TEMP_PROJECT="$tmp" python3 Tests/SimulatedMember.py
 xcodebuild build-for-testing "${project[@]}" -quiet
 status=0
-xcodebuild test-without-building "${project[@]}" -resultBundlePath "$tmp/Walkthrough.xcresult" -quiet || status=$?
+xcodebuild test-without-building "${project[@]}" -resultBundlePath "$tmp/Walkthrough.xcresult" 2>&1 | awk '/^Test Case .* (started|passed|failed)/ { print; fflush() }' | tee "$output/ui-progress.txt" || status=$?
 xcrun xcresulttool get test-results summary --path "$tmp/Walkthrough.xcresult" > "$output/results.json"
 xcrun xcresulttool export attachments --path "$tmp/Walkthrough.xcresult" --output-path "$output/Screens"
 cd "$output/.."

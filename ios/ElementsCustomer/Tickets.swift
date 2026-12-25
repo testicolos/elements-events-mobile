@@ -1,4 +1,6 @@
 import SwiftUI
+import CryptoKit
+import UserNotifications
 import WebKit
 import CoreImage.CIFilterBuiltins
 
@@ -47,7 +49,7 @@ extension WKHTTPCookieStore {
     }
 }
 
-private struct MemberTicket: Decodable, Identifiable {
+private struct MemberTicket: Decodable, Identifiable, Equatable {
     let id: Int
     let title, name, date, venue, status: String
 
@@ -101,7 +103,55 @@ final class CustomerSession: NSObject, ObservableObject, WKHTTPCookieStoreObserv
     @Published private(set) var cartCount = 0
     private var revision = 0
     private var cartRevision = 0
-    private var verifiedSession: String?
+    @Published private(set) var booths = BoothInbox()
+    @Published private(set) var identity = UUID()
+    private var verifiedSession: String? {
+        didSet {
+            guard oldValue != verifiedSession else { return }
+            if oldValue != nil {
+                UNUserNotificationCenter.current().removeAllDeliveredNotifications()
+                UserDefaults.standard.removeObject(forKey: BoothPush.preference)
+            }
+            identity = UUID()
+            booths = BoothInbox()
+        }
+    }
+
+    // Remember explicit push consent across launches of this session only.
+    // Do not persist a session cookie or an APNs token in app preferences.
+    var boothConsentKey: String? {
+        guard signedIn, !signingOut, let verifiedSession else { return nil }
+        return Data(SHA256.hash(data: Data(("booth-opt-in/" + verifiedSession).utf8))).base64EncodedString()
+    }
+
+    @discardableResult
+    func refreshBooths() async -> Bool {
+        guard let expected = verifiedSession, signedIn, !signingOut else { return false }
+        let account = identity
+        do {
+            guard let cookie = try await TicketTransport.sessionCookie(), cookie.value == expected else { return false }
+            let inbox = try await TicketTransport.boothInbox(cookie)
+            let current = try await TicketTransport.sessionCookie()
+            guard !Task.isCancelled, account == identity, signedIn, !signingOut,
+                  current?.value == expected else { return false }
+            if booths != inbox { booths = inbox }
+            return true
+        } catch TicketProblem.signIn {
+            guard account == identity, !Task.isCancelled else { return false }
+            booths = BoothInbox()
+        } catch { /* A transient error is not an acknowledgement. */ }
+        return false
+    }
+
+    func registerBoothAlerts(token: String, arabic: Bool, enabled: Bool, account: UUID) async throws {
+        guard signedIn, !signingOut, (booths.pushAvailable || !enabled),
+              let cookie = try await TicketTransport.sessionCookie(), identity == account,
+              cookie.value == verifiedSession, !signingOut else { throw TicketProblem.signIn }
+        try Task.checkCancellation()
+        try await TicketTransport.registerBoothAlerts(cookie, token: token, arabic: arabic, enabled: enabled)
+        let current = try await TicketTransport.sessionCookie()
+        guard current?.value == cookie.value, identity == account, !signingOut else { throw TicketProblem.signIn }
+    }
     private var observerTask: Task<Void, Never>?
     // Start WebKit's networking process for a cold launch into native
     // tickets. Never navigate, fetch a page or send a cookie here.
@@ -245,6 +295,64 @@ private final class TicketTransport: NSObject, URLSessionTaskDelegate {
         return count
     }
 
+    private struct ApprovalCount: Decodable {
+        let unread: Int
+        let push_available: Bool?
+    }
+
+    @MainActor
+    static func boothInbox(_ cookie: HTTPCookie) async throws -> BoothInbox {
+        let url = URL(string: "https://elements.com.qa/events/api/booth-approvals/?ios=1")!
+        let request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 10)
+        let (data, http) = try await send(request, cookie: cookie)
+        try Task.checkCancellation()
+        if [401, 403].contains(http.statusCode) { throw TicketProblem.signIn }
+        guard http.statusCode == 200, data.count <= 8192 else { throw TicketProblem.unavailable }
+        let count = try JSONDecoder().decode(ApprovalCount.self, from: data)
+        guard (0...1_000_000).contains(count.unread) else { throw TicketProblem.unavailable }
+        var inbox = BoothInbox(count: count.unread, pushAvailable: count.push_available == true)
+        guard count.unread > 0 else { return inbox }
+        // The mobile checkout API also calls a failed card "declined".
+        // Only the authenticated list marks unread staff reviews. Read text,
+        // without running its acknowledgement script or sending a seen POST.
+        let list = URLRequest(url: LiveLinks.page("booth-requests/"),
+                              cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 10)
+        // Preserve the private unread signal if the details are unavailable.
+        guard let (page, response) = try? await send(list, cookie: cookie, mime: "text/html") else {
+            try Task.checkCancellation()
+            return inbox
+        }
+        try Task.checkCancellation()
+        if [401, 403].contains(response.statusCode) { throw TicketProblem.signIn }
+        if response.statusCode == 200, page.count <= 2_000_000, let text = String(data: page, encoding: .utf8) {
+            let decisions = BoothDecisions.read(text)
+            if decisions.accepted.count + decisions.declined.count == count.unread {
+                inbox.decisions = decisions
+            }
+        }
+        return inbox
+    }
+
+    private struct Registration: Encodable {
+        let token: String
+        let language: String
+        let enabled: Bool
+    }
+    private struct RegistrationReply: Decodable { let success: Bool }
+
+    @MainActor
+    static func registerBoothAlerts(_ cookie: HTTPCookie, token: String, arabic: Bool, enabled: Bool) async throws {
+        let url = LiveLinks.page("api/mobile/v1/booth-notifications")
+        var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 10)
+        request.httpMethod = "POST"
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.setValue("1", forHTTPHeaderField: "X-Elements-Booth")
+        request.httpBody = try JSONEncoder().encode(Registration(token: token, language: arabic ? "ar" : "en", enabled: enabled))
+        let (data, http) = try await send(request, cookie: cookie)
+        guard http.statusCode == 200, data.count <= 8192,
+              try JSONDecoder().decode(RegistrationReply.self, from: data).success else { throw TicketProblem.unavailable }
+    }
+
     private struct LogoutResponse: Decodable {
         let success: Bool?
         let code: String?
@@ -282,12 +390,18 @@ private final class TicketTransport: NSObject, URLSessionTaskDelegate {
     @MainActor
     static func fetch<T: Decodable>(_ result: T.Type, ticket: Int? = nil, arabic: Bool = false) async throws -> T {
         guard let cookie = try await sessionCookie() else { throw TicketProblem.signIn }
+        try Task.checkCancellation()
         let suffix = ticket.map { "/\($0)/qr" } ?? (arabic ? "?lang=ar" : "")
         let url = URL(string: "https://elements.com.qa/events/api/mobile/v1/tickets" + suffix)!
-        let request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 15)
+        var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 15)
+        request.setValue("no-cache, no-store", forHTTPHeaderField: "Cache-Control")
         let (data, http) = try await send(request, cookie: cookie)
-        if http.statusCode == 401 { throw TicketProblem.signIn }
+        try Task.checkCancellation()
+        if [401, 403].contains(http.statusCode) { throw TicketProblem.signIn }
         guard http.statusCode == 200 else { throw TicketProblem.unavailable }
+        // A successful response might belong to the previous account.
+        guard try await sessionCookie()?.value == cookie.value else { throw TicketProblem.signIn }
+        try Task.checkCancellation()
         return try JSONDecoder().decode(result, from: data)
     }
 
@@ -321,13 +435,18 @@ private func ticketState(_ status: String, _ arabic: Bool) -> String {
 
 struct TicketsView: View {
     let arabic: Bool
+    let visible: Bool
     let onOpen: (URL) -> Void
     @Environment(\.scenePhase) private var phase
     @State private var tickets: [MemberTicket]?
     @State private var problem: TicketProblem?
     @State private var selected: MemberTicket?
     @State private var destination: URL?
-    @State private var reload = UUID()
+    @State private var refreshTask: Task<Void, Never>?
+
+    private var canRefresh: Bool {
+        visible && phase == .active && selected == nil && destination == nil
+    }
 
     var body: some View {
         ScrollView {
@@ -345,7 +464,7 @@ struct TicketsView: View {
                             onOpen(TicketTransport.web)
                         }.buttonStyle(.borderedProminent)
                         if !guest {
-                            Button(arabic ? "إعادة المحاولة" : "Try again") { reload = UUID() }
+                            Button(arabic ? "إعادة المحاولة" : "Try again") { refresh() }
                         }
                     }.padding(.top, 48)
                 } else if let tickets {
@@ -401,19 +520,21 @@ struct TicketsView: View {
             }.padding()
         }
         .privacySensitive()
-        .refreshable { await load() }
-        .task(id: reload) { await load() }
-        .onChange(of: arabic) { tickets = nil; reload = UUID() }
-        .onChange(of: phase) { _, state in
-            if state == .active { reload = UUID() }
-        }
+        .refreshable { await refresh()?.value }
+        .onChange(of: canRefresh, initial: true) { _, _ in refresh() }
+        .onChange(of: arabic) { tickets = nil; refresh() }
+        .onDisappear { stopRefreshing() }
         .sheet(item: $selected, onDismiss: {
             if let destination {
                 self.destination = nil
                 onOpen(destination)
-            } else { reload = UUID() }
+            }
         }) { ticket in
-            AdmissionPass(ticket: ticket, arabic: arabic) { url in
+            AdmissionPass(ticket: ticket, arabic: arabic, sessionExpired: {
+                tickets = nil
+                problem = .signIn
+                selected = nil
+            }) { url in
                 destination = url
                 selected = nil
             }
@@ -424,24 +545,50 @@ struct TicketsView: View {
         .tint(Color(red: 1, green: 0.282, blue: 0.302))
     }
 
-    @MainActor private func load() async {
-        guard phase == .active else { return }
-        problem = nil
-        do {
-            let result = try await TicketTransport.fetch(TicketListResponse.self, arabic: arabic)
-            guard phase == .active, !Task.isCancelled else { return }
-            tickets = result.tickets.filter { $0.id > 0 }
-        } catch {
+    @MainActor private func stopRefreshing() {
+        refreshTask?.cancel()
+        refreshTask = nil
+    }
+
+    // One owner for the current request or its next wake-up. Pulling to
+    // refresh supersedes both and waits only for the new request.
+    @MainActor @discardableResult private func refresh() -> Task<Void, Never>? {
+        stopRefreshing()
+        guard canRefresh else { return nil }
+        let request = Task { @MainActor in
             guard !Task.isCancelled else { return }
-            tickets = nil
-            problem = error as? TicketProblem ?? .unavailable
+            do {
+                let result = try await TicketTransport.fetch(TicketListResponse.self, arabic: arabic)
+                guard !Task.isCancelled, canRefresh else { return }
+                let list = result.tickets.filter { $0.id > 0 }
+                if tickets != list { tickets = list }
+                if problem != nil { problem = nil }
+            } catch {
+                guard !Task.isCancelled, canRefresh else { return }
+                let issue = error as? TicketProblem ?? .unavailable
+                if tickets != nil { tickets = nil }
+                if problem != issue { problem = issue }
+                if issue == .signIn {
+                    refreshTask = nil
+                    return
+                }
+            }
+            refreshTask = Task { @MainActor in
+                do { try await Task.sleep(for: .seconds(30)) } catch { return }
+                guard !Task.isCancelled, canRefresh else { return }
+                refreshTask = nil
+                refresh()
+            }
         }
+        refreshTask = request
+        return request
     }
 }
 
 private struct AdmissionPass: View {
     let ticket: MemberTicket
     let arabic: Bool
+    let sessionExpired: () -> Void
     let open: (URL) -> Void
     @Environment(\.scenePhase) private var phase
     @Environment(\.dismiss) private var dismiss
@@ -519,6 +666,10 @@ private struct AdmissionPass: View {
             } catch {
                 guard !Task.isCancelled else { return }
                 image = nil
+                if error as? TicketProblem == .signIn {
+                    sessionExpired()
+                    return
+                }
                 notice = arabic ? "تعذّر التحقق من التذكرة. افتح تفاصيل التذكرة أو أعد المحاولة." : "Unable to verify this ticket. Open ticket details or try again."
                 return
             }

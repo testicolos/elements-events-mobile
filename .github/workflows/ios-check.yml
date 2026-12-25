@@ -6,15 +6,28 @@ permissions:
   contents: read
 jobs:
   verify:
-    runs-on: macos-15
-    timeout-minutes: 24
+    runs-on: macos-15-intel
+    timeout-minutes: 50
     steps:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-      - name: Build and run iPhone tests
+      - name: Build unsigned iPhone app
         working-directory: ios
-        run: bash Tests/Verify.sh
+        run: bash Tests/Verify.sh --device
+      - name: Save device build before tests
+        uses: actions/upload-artifact@v4
+        with:
+          name: unsigned-iphone-${{ github.sha }}
+          path: |
+            ${{ runner.temp }}/Elements-device.ipa
+            ${{ runner.temp }}/source-revision.txt
+          if-no-files-found: error
+          retention-days: 7
+      - name: Run Swift and simulator checks
+        timeout-minutes: 40
+        working-directory: ios
+        run: bash Tests/Verify.sh --tests
       - name: Save test evidence and unsigned builds
         if: always()
         uses: actions/upload-artifact@v4
