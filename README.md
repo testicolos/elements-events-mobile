@@ -8,12 +8,14 @@ Explore live events in Qatar, save a night out and keep tickets ready for entry.
 
 [Build instructions](BUILD.md) · [Store icons and screenshots](store/README.md) · [English and Arabic listing copy](store/Listing-EN-AR.txt)
 
-## Release 1.0.0
+## iOS candidate 1.0.1 · Android 1.0.0
 
 | Project | Supported phones | Build | Project identifier |
 | --- | --- | --- | --- |
-| [iOS](ios/) · SwiftUI and WebKit | iPhone, iOS 17 and later | 3 | `com.shiptavio.elements` |
+| [iOS](ios/) · SwiftUI and WebKit | iPhone, iOS 17 and later | 4 | `com.shiptavio.elements` |
 | [Android](android/) · Java and WebView | Android 8.0 and later (API 26+) | 4 | `qa.com.elements.customer` |
+
+The iOS candidate is on hold for payment, sign-in and device checks. See [release gates](BUILD.md#release-gates). Android is unchanged.
 
 ## Building both projects
 

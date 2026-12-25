@@ -186,7 +186,7 @@ private final class GoogleFlow: NSObject, ObservableObject, ASWebAuthenticationP
         let id = attempt
         operation = Task { [weak self] in
             do {
-                let active = GoogleContract.sessions(await view.configuration.websiteDataStore.httpCookieStore.allCookies())
+                let active = GoogleContract.sessions(await view.configuration.websiteDataStore.httpCookieStore.elementsCookies())
                 if let existing = active.first {
                     guard active.count == 1, try await GoogleAPI.isRevoked(existing) else { throw GoogleProblem.unavailable }
                     guard id == self?.attempt else { return }
@@ -264,7 +264,7 @@ private final class GoogleFlow: NSObject, ObservableObject, ASWebAuthenticationP
                       let login = cookies.first(where: { GoogleContract.validCookie($0, name: "ee_ticketing_session") })
                 else { throw GoogleProblem.unavailable }
                 let store = view.configuration.websiteDataStore.httpCookieStore
-                let current = await store.allCookies()
+                let current = await store.elementsCookies()
                 guard self.attempt == id, !view.isLoading, view.url == url,
                       GoogleContract.canInstall(over: current, replacing: self.revokedSession)
                 else { throw GoogleProblem.unavailable }
@@ -272,14 +272,14 @@ private final class GoogleFlow: NSObject, ObservableObject, ASWebAuthenticationP
                 let next = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?.first { $0.name == "next" }
                 let returnToCart = cart || next?.value == "/cart/" || next?.value == "/cart"
                 let success = self.signedIn
-                await store.setCookie(csrf)
-                let latest = await store.allCookies()
+                await store.installElementsCookie(csrf)
+                let latest = await store.elementsCookies()
                 guard self.attempt == id, !view.isLoading, view.url == url,
                       latest.contains(where: { $0.name == csrf.name && $0.value == csrf.value }),
                       GoogleContract.canInstall(over: latest, replacing: self.revokedSession)
                 else { throw GoogleProblem.unavailable }
-                await store.setCookie(login)
-                let installed = await store.allCookies()
+                await store.installElementsCookie(login)
+                let installed = await store.elementsCookies()
                 guard installed.contains(where: { $0.name == login.name && $0.value == login.value &&
                     GoogleContract.validCookie($0, name: login.name) }) else { throw GoogleProblem.unavailable }
                 self.cancel()

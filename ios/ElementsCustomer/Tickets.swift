@@ -2,6 +2,22 @@ import SwiftUI
 import WebKit
 import CoreImage.CIFilterBuiltins
 
+// WebKit's completion handlers are optional. Explicitly wait for the store's
+// callback rather than returning as soon as a write or deletion is queued.
+extension WKHTTPCookieStore {
+    @MainActor func elementsCookies() async -> [HTTPCookie] {
+        await withCheckedContinuation { done in
+            getAllCookies { done.resume(returning: $0) }
+        }
+    }
+
+    @MainActor func installElementsCookie(_ cookie: HTTPCookie) async {
+        await withCheckedContinuation { (done: CheckedContinuation<Void, Never>) in
+            setCookie(cookie) { done.resume() }
+        }
+    }
+}
+
 private struct MemberTicket: Decodable, Identifiable {
     let id: Int
     let title, name, date, venue, status: String
@@ -143,10 +159,7 @@ private final class TicketTransport: NSObject, URLSessionTaskDelegate {
 
     @MainActor
     private static func webCookies() async -> [HTTPCookie] {
-        let store = WKWebsiteDataStore.default().httpCookieStore
-        return await withCheckedContinuation { continuation in
-            store.getAllCookies { continuation.resume(returning: $0) }
-        }
+        await WKWebsiteDataStore.default().httpCookieStore.elementsCookies()
     }
 
     @MainActor
@@ -221,7 +234,9 @@ private final class TicketTransport: NSObject, URLSessionTaskDelegate {
             throw TicketProblem.unavailable
         }
         for item in scoped where item.name == cookie.name || item.name == "ee_ticketing_csrf" {
-            await store.delete(item)
+            await withCheckedContinuation { (done: CheckedContinuation<Void, Never>) in
+                store.delete(item) { done.resume() }
+            }
         }
     }
 
