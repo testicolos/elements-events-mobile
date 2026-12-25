@@ -38,7 +38,7 @@ struct PaymentOutcomeView: View {
 
     var body: some View {
         let result = presentation
-        GeometryReader { size in
+        GeometryReader { geometry in
             ScrollView {
                 VStack(spacing: 0) {
                     Image("ElementsMark")
@@ -71,7 +71,7 @@ struct PaymentOutcomeView: View {
                 .padding(.horizontal, 24)
                 .padding(.top, 20)
                 .padding(.bottom, 12)
-                .frame(maxWidth: 480, minHeight: size.height)
+                .frame(maxWidth: 480, minHeight: geometry.size.height)
                 .frame(maxWidth: .infinity)
             }
             .scrollBounceBehavior(.basedOnSize)
