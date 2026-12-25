@@ -1,8 +1,8 @@
 # Elements Events for iPhone
 
-**Release candidate 1.0.1 (5) · Shiptavio · Hold for verification**
+**Release candidate 1.0.1 (6) · Shiptavio · Hold for verification**
 
-This is an update to the existing Elements Events iPhone listing. Keep `com.shiptavio.elements`, the original signing organization and the shared `ElementsCustomer` scheme. The baseline in GitHub is 1.0.0 (3). Verify the last uploaded build in App Store Connect before signing. Increase both target configurations together if build 5 is already in use. Do not create a new listing or App ID.
+This is an update to the existing Elements Events iPhone listing. Keep `com.shiptavio.elements`, the original signing organization and the shared `ElementsCustomer` scheme. The baseline in GitHub is 1.0.0 (3). Verify the last uploaded build in App Store Connect before signing. Increase both target configurations together if build 6 is already in use. Do not create a new listing or App ID.
 
 ## Build on a Mac
 
@@ -25,7 +25,18 @@ Card entry uses an isolated WebKit window with no injected scripts or customer s
 
 ## Admin changes
 
-Build 5 refreshes the active native list on foreground, on return from a website screen and every 30 seconds while visible. A slow connection adds to this interval. Pull to refresh still works. Public catalogue and artwork requests force revalidation. No notifications entitlement, admin login or server deployment is needed. The app does not reload an active web form, payment or QR pass to refresh the underlying list.
+The app refreshes the active native list on foreground, on return from a website screen and every 30 seconds while visible. A slow connection adds to this interval. Pull to refresh still works. Public catalogue and artwork requests force revalidation. No notifications entitlement, admin login or server deployment is needed. The app does not reload an active web form, payment or QR pass to refresh the underlying list.
+
+## Booth request alerts
+
+A signed-in customer sees a private English or Arabic banner on a native screen after a staff approval or rejection. The app checks on login, on return to the app or from a web screen, and periodically while active. A payment decline on its own never supplies a staff decision. The native bell opens Reservation requests under the active session. The website controls which visible rows count as read. Dismissing the banner leaves the unread count on Account. If individual rows cannot be matched, the message reports an update without guessing the decision.
+
+The ordinary build includes these in-app notifications. The separate push integration requires publisher and server setup. The unsigned QA build will never register for Apple push notifications. To prepare a production push build, complete each step below.
+
+1. Enable Push Notifications for the existing App ID in the publisher team. Use a distribution profile carrying the production APNs entitlement. Do not change the bundle ID.
+2. Verify the authenticated registration endpoint, encrypted device bindings, session revocation, APNs sender and worker heartbeat with the website operator. Credentials stay on the server.
+3. Pass <code>-xcconfig ElementsCustomer/BoothPush.xcconfig</code> to the device archive command below from the ios directory. Inspect the signed entitlement and embedded profile. Use a separate available build number for any second upload. Do not enable this configuration on BrowserStack or simulator builds.
+4. Use signed internal distribution to check Account → Turn on booth alerts. The option requires the server readiness flag. Verify denial, opt-in, delivery with the app closed, tap, disable, sign out, a different login, and token renewal. Lock-screen alerts contain no customer or booking details. Open the app to see the verified decision. Review device identifier and app functionality disclosures before release.
 
 ## Release gates
 

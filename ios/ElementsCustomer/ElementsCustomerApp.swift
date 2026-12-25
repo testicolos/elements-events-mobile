@@ -2,9 +2,11 @@ import SwiftUI
 
 @main
 struct ElementsCustomerApp: App {
+    @UIApplicationDelegateAdaptor(BoothPush.self) private var boothPush
     var body: some Scene {
         WindowGroup {
             CustomerHome()
+                .environmentObject(boothPush)
                 .preferredColorScheme(.dark)
                 .tint(Color(red: 1, green: 0.29, blue: 0.31))
         }
@@ -144,6 +146,12 @@ struct CustomerMenu: View {
 }
 
 private struct CustomerHome: View {
+    @EnvironmentObject private var boothPush: BoothPush
+    @State private var dismissedBooths: BoothInbox?
+    private var boothContext: BoothRefresh {
+        BoothRefresh(active: phase == .active && web == nil && session.signedIn && !session.signingOut,
+                     account: session.identity, signal: boothPush.refreshID, arabic: arabic)
+    }
     @AppStorage("elements.arabic") private var arabic = Locale.preferredLanguages.first?.hasPrefix("ar") ?? false
     @State private var tab = SectionTab.events
     @State private var web: Destination?
@@ -194,6 +202,14 @@ private struct CustomerHome: View {
             .id(arabic)
             .padding(.leading, 17).padding(.trailing, 8).padding(.vertical, 7)
             Divider()
+            if boothContext.active, session.booths.count > 0, session.booths != dismissedBooths {
+                BoothBanner(inbox: session.booths, arabic: arabic) {
+                    open(LiveLinks.page("booth-requests/"))
+                } dismiss: {
+                    // Hide the banner only. Reading requires viewing the actual rows.
+                    dismissedBooths = session.booths
+                }
+            }
             Group {
                 switch tab {
                 case .events, .saved:
@@ -234,12 +250,36 @@ private struct CustomerHome: View {
         }
         .background(Color.black.ignoresSafeArea())
         .disabled(session.signingOut)
+        .onChange(of: session.identity) {
+            dismissedBooths = nil
+            boothPush.reset()
+            if !session.signedIn { _ = boothPush.consumeTap() }
+        }
+        .onChange(of: session.booths) {
+            if session.booths.count == 0 { dismissedBooths = nil }
+        }
+        .task(id: boothContext) {
+            guard boothContext.active else { return }
+            while !Task.isCancelled {
+                let refreshed = await session.refreshBooths()
+                guard !Task.isCancelled else { return }
+                if refreshed {
+                    if boothPush.consumeTap(), session.booths.count > 0, web == nil {
+                        open(LiveLinks.page("booth-requests/"))
+                        return
+                    }
+                    await boothPush.sync(session: session, arabic: arabic)
+                }
+                do { try await Task.sleep(for: .seconds(30)) } catch { return }
+            }
+        }
         .task(id: phase == .active && web == nil) {
             // While the web screen is open it owns the cart bridge. A native
             // refresh must never replace the session during a payment.
             guard phase == .active, web == nil else { return }
             while !Task.isCancelled {
                 await session.refresh()
+                if !session.signedIn && !Task.isCancelled { _ = boothPush.consumeTap() }
                 do { try await Task.sleep(for: .seconds(30)) } catch { return }
             }
         }
@@ -271,6 +311,7 @@ private struct CustomerHome: View {
 }
 
 private struct AccountLinks: View {
+    @EnvironmentObject private var boothPush: BoothPush
     @ObservedObject var session: CustomerSession
     let arabic: Bool
     let open: (URL) -> Void
@@ -299,6 +340,7 @@ private struct AccountLinks: View {
                     row("My wallet", "محفظتي", "wallet.pass", "wallet/")
                     row("Orders and receipts", "الطلبات والإيصالات", "receipt", "order-history/")
                     row("Reservation requests", "طلبات الحجز", "calendar.badge.clock", "booth-requests/")
+                        .badge(session.booths.count)
                     row("My tickets and refunds", "التذاكر والاسترداد", "ticket", "my-tickets/")
                     Button(role: .destructive) {
                         Task {
@@ -314,6 +356,25 @@ private struct AccountLinks: View {
                 } else {
                     row("Sign in", "تسجيل الدخول", "person", "sign-in/")
                     row("Register", "إنشاء حساب", "person.badge.plus", "register/")
+                }
+            }
+            if session.signedIn && BoothPush.configured && (session.booths.pushAvailable || boothPush.enabled) {
+                Section {
+                    Button {
+                        boothPush.toggle(session: session, arabic: arabic)
+                    } label: {
+                        HStack {
+                            Label(boothPush.enabled
+                                  ? (arabic ? "إيقاف إشعارات طلبات الحجز" : "Turn off booth alerts")
+                                  : (arabic ? "تفعيل إشعارات طلبات الحجز" : "Turn on booth alerts"),
+                                  systemImage: boothPush.enabled ? "bell.slash" : "bell")
+                            if boothPush.working { Spacer(); ProgressView() }
+                        }
+                    }
+                    .disabled(boothPush.working)
+                } footer: {
+                    Text(arabic ? "إشعار خاص على هذا الجهاز عند قبول الطلب أو رفضه خلال جلسة تسجيل الدخول الحالية."
+                         : "Get a private alert on this iPhone when your booth request is accepted or declined during this sign-in.")
                 }
             }
             Section {
@@ -378,6 +439,9 @@ private struct AccountLinks: View {
         // the active tab, session, disclosure state and draft outside it.
         .id(arabic)
         .multilineTextAlignment(.leading)
+        .alert(arabic ? "تعذّر تحديث الإشعارات" : "Couldn't update notifications", isPresented: $boothPush.failed) {
+            Button(arabic ? "حسنًا" : "OK", role: .cancel) {}
+        }
         .alert(arabic ? "تعذّر تسجيل الخروج" : "Couldn't sign out", isPresented: $logoutFailed) {
             Button(arabic ? "حسنًا" : "OK", role: .cancel) {}
         } message: {
@@ -427,6 +491,7 @@ private struct PhonePrivacyNotice: View {
             ("الحساب والتذاكر", "إنشاء الحساب مخصّص للبالغين من سن ١٨ عامًا. تبقى شروط حضور كل فعالية مستقلة. نستخدم الاسم والبريد الإلكتروني والهاتف ومعرّف الحساب وبصمة كلمة المرور للتحقّق من الحساب وإصدار التذاكر واستعادة الدخول. صورة الملف الشخصي اختيارية. نسجّل اختيارات الحجز والأسعار والخصومات والموافقة على الشروط ورموز التذاكر والدخول وطلبات الدعم والاسترداد. قد نحتاج إلى اسم حساب إنستغرام عام لمراجعة حجز خاص أو إلى رقم اللوحة ودولة التسجيل لموقف سيارة."),
             ("من يعالج بياناتك", "يستخدم الموظفون ومنظّمو الفعاليات المخوّلون المعلومات اللازمة للحجز والدخول والمواقف وتسوية الطلبات، وقد يستخدمون تقارير وقوائم دخول مؤقتة دون اتصال. يقدّم مزوّدو الاستضافة والبريد الإلكتروني خدمات التخزين وإرسال الرسائل. قد تعالج هذه الجهات معلومات خارج قطر. لا يطلب التطبيق موقعك الجغرافي. قد تتلقّى خرائط جوجل أو أوبن ستريت ماب عنوان الإنترنت ومنطقة الفعالية عند عرض الخريطة."),
             ("الدفع", "نرسل إلى سكيب كاش اسمك وبريدك وهاتفك والمبلغ ومرجع العملية لإتمام الدفع. تُدخل معلومات الدفع في صفحة مزوّد الخدمة. نتلقّى المراجع وحالة الدفع والاسترداد وقد نتلقّى سبب رفض العملية. تخضع سجلات مزوّد الدفع لسياسة الخصوصية الخاصة به."),
+            ("إشعارات الحجز", "عند تفعيل إشعارات طلبات الحجز، تستخدم إليمنتس رمز الإشعارات على هذا الجهاز واللغة لإرسال تنبيه خاص عبر آبل خلال جلسة الدخول الحالية. افتح التطبيق للاطلاع على القرار. يمكنك إيقاف الإشعارات من الحساب أو إعدادات آيفون."),
             ("ملفات الارتباط والخيارات", "تحمي الملفات الضرورية النماذج وتحفظ تسجيل الدخول حتى ١٢ ساعة وسلّة الزائر حتى ساعة ولغة صفحات الحجز حتى سنة. يمكنك قبول التحليلات الاختيارية أو رفضها وتغيير اختيارك من إعدادات ملفات تعريف الارتباط في صفحات الحجز. نحفظ الاختيار لمدة ١٨٠ يومًا. عند الموافقة نستخدم معرّف زائر لمدة ٣٠ يومًا ومصدر الزيارة لمدة ٣٠ دقيقة وإحالة لمدة ٢٤ ساعة. قد نربط مشاهدات الفعاليات بإتمام الطلب ونحتفظ بنسبة الإحالة إلى الطلب المدفوع. يمكنك الحجز دون هذه التحليلات. لا نستخدم بيانات الحجز لإرسال إعلانات دون موافقة منفصلة يمكنك سحبها."),
             ("مدة الاحتفاظ", "نحتفظ بملفك وصورتك أثناء استخدام الحساب. بعد ٢٤ شهرًا من الخمول نمنحك ٣٠ يومًا لتسجيل الدخول قبل إغلاق الحساب، ونؤجّل الإغلاق للطلبات القائمة. تبقى التذاكر السابقة في سجلك حتى ١٢ شهرًا بعد الفعالية. نحذف تفاصيل الدخول المرتبطة بك خلال ٩٠ يومًا، وقوائم الدخول المؤقتة خلال ٤٨ ساعة من مطابقة السجلات. نحذف تفاصيل المركبة وإنستغرام خلال سبعة أيام من الفعالية أو الرفض أو الإلغاء."),
             ("السجلات والنسخ الاحتياطية", "نحدّد مدة بيانات التحليل التفصيلية وسجلات الأمن بـ٩٠ يومًا، وطلبات الدعم الاعتيادية بـ١٢ شهرًا من إغلاقها والنسخ الاحتياطية الدورية بـ٣٠ يومًا. نحتفظ بالمراسلات التجارية المطلوبة لخمس سنوات وبالسجلات المحاسبية والمستندات المؤيّدة لعشر سنوات تلي السنة المعنية. قد نحتفظ بالحدّ اللازم لمدة أطول لالتزام قانوني أو تحقيق أو نزاع قائم. نقيّد الوصول إلى هذه السجلات."),
@@ -438,6 +503,7 @@ private struct PhonePrivacyNotice: View {
             ("Accounts and tickets", "Registration is for adults aged 18 or older. Each event has its own entry rules. We use your name, email, phone, account ID and a password hash to verify your account, issue tickets and restore access. A profile photo is optional. We record booking choices, prices, discounts, acceptance of terms, ticket codes, entries and support or refund requests. We may need a public Instagram username to review a special reservation or a plate number and country of registration for parking."),
             ("Who handles your data", "Authorized staff and event hosts use the details needed for bookings, parking, entry and customer service. They may use restricted reports and temporary offline entry lists. Hosting and email providers store data and deliver messages. Providers may process information outside Qatar. The app does not request your GPS location. Google Maps or OpenStreetMap may receive your IP address and the venue area when a map loads."),
             ("Payments", "We send your name, email, phone, amount and transaction reference to SkipCash. You enter payment details on the provider’s checkout page. We receive transaction references, payment and refund status and sometimes a reason for a decline. SkipCash handles its records under its own privacy policy."),
+            ("Booth notifications", "When you turn on booth alerts, Elements uses this iPhone’s notification token and language to send a private update through Apple during your current sign-in. Open the app to see the decision. Turn alerts off in Account or in iPhone Settings."),
             ("Cookies and choices", "Essential cookies protect forms, keep you signed in for up to 12 hours and remember a guest cart for up to one hour and booking language for up to a year. Accept or decline optional analytics and change your choice in Cookie settings on booking pages. We remember the choice for 180 days. With permission, a visitor ID lasts up to 30 days, a traffic source cookie 30 minutes and a referral cookie 24 hours. We may connect event views to checkout and keep a referral credit with a paid order. You can book without analytics. Promotional messages require separate consent, which you can withdraw."),
             ("How long we keep data", "We keep your profile and photo while you use the account. After 24 months of inactivity, we give you 30 days to sign in before closure. Open bookings and payments pause closure. Ticket history is available for up to 12 months after an event. We remove identifiable entry logs within 90 days and dispose of temporary registers within 48 hours after reconciliation. We clear parking and Instagram details within seven days of the event, cancellation or rejection."),
             ("Records and backups", "Our limits are 90 days for detailed analytics and security logs, 12 months after closure for routine support and 30 days for rolling backups. We keep required business correspondence for five years and accounting records and supporting documents for ten years after the relevant year. We restrict access and may retain necessary records longer for legal obligations, investigations or open disputes."),

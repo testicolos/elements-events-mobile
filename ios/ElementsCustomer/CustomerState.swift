@@ -110,3 +110,42 @@ enum CheckoutPresentation: Equatable {
         [4, 6, 10, 15, 20, 30][min(max(index, 0), 5)]
     }
 }
+
+// Read only the current booth list's server-rendered row attributes. The
+// unread marker distinguishes a staff decision from payment status alone.
+struct BoothDecisions: Equatable, Sendable {
+    let accepted: Set<Int>
+    let declined: Set<Int>
+
+    static func read(_ html: String) -> BoothDecisions {
+        let empty = BoothDecisions(accepted: [], declined: [])
+        guard html.utf8.count <= 2_000_000 else { return empty }
+        let inert = #"(?is)<!--.*?(?:-->|\z)|<(script|style|template|textarea)\b.*?(?:</\1\s*>|\z)"#
+        let text = html.replacingOccurrences(of: inert, with: " ", options: .regularExpression) as NSString
+        // Capture the order even on a seen or malformed row. Any repeated
+        // order is ambiguous. Only an exact, matching marker supplies a state.
+        let pattern = #"<li class="ee-card ee-order ee-order-history__order" data-order-id="([1-9][0-9]{0,18})"(?: data-booth-status="([a-z-]{1,32})" data-ee-approval-id="\1">|[^<>]{0,192}>)"#
+        guard let expression = try? NSRegularExpression(pattern: pattern) else { return empty }
+        let rows = expression.matches(in: text as String, range: NSRange(location: 0, length: text.length))
+        guard rows.count <= 25 else { return empty }
+        var seen = Set<Int>()
+        var accepted = Set<Int>()
+        var declined = Set<Int>()
+        for row in rows {
+            guard let id = Int(text.substring(with: row.range(at: 1))) else { continue }
+            guard seen.insert(id).inserted else {
+                accepted.remove(id)
+                declined.remove(id)
+                continue
+            }
+            let status = row.range(at: 2)
+            guard status.location != NSNotFound else { continue }
+            switch text.substring(with: status) {
+            case "approved", "awaiting-payment", "checking-payment", "paid": accepted.insert(id)
+            case "declined", "rejected": declined.insert(id)
+            default: break
+            }
+        }
+        return BoothDecisions(accepted: accepted, declined: declined)
+    }
+}

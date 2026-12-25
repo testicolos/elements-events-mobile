@@ -1,4 +1,6 @@
 import SwiftUI
+import CryptoKit
+import UserNotifications
 import WebKit
 import CoreImage.CIFilterBuiltins
 
@@ -101,7 +103,55 @@ final class CustomerSession: NSObject, ObservableObject, WKHTTPCookieStoreObserv
     @Published private(set) var cartCount = 0
     private var revision = 0
     private var cartRevision = 0
-    private var verifiedSession: String?
+    @Published private(set) var booths = BoothInbox()
+    @Published private(set) var identity = UUID()
+    private var verifiedSession: String? {
+        didSet {
+            guard oldValue != verifiedSession else { return }
+            if oldValue != nil {
+                UNUserNotificationCenter.current().removeAllDeliveredNotifications()
+                UserDefaults.standard.removeObject(forKey: BoothPush.preference)
+            }
+            identity = UUID()
+            booths = BoothInbox()
+        }
+    }
+
+    // Remember explicit push consent across launches of this session only.
+    // Do not persist a session cookie or an APNs token in app preferences.
+    var boothConsentKey: String? {
+        guard signedIn, !signingOut, let verifiedSession else { return nil }
+        return Data(SHA256.hash(data: Data(("booth-opt-in/" + verifiedSession).utf8))).base64EncodedString()
+    }
+
+    @discardableResult
+    func refreshBooths() async -> Bool {
+        guard let expected = verifiedSession, signedIn, !signingOut else { return false }
+        let account = identity
+        do {
+            guard let cookie = try await TicketTransport.sessionCookie(), cookie.value == expected else { return false }
+            let inbox = try await TicketTransport.boothInbox(cookie)
+            let current = try await TicketTransport.sessionCookie()
+            guard !Task.isCancelled, account == identity, signedIn, !signingOut,
+                  current?.value == expected else { return false }
+            if booths != inbox { booths = inbox }
+            return true
+        } catch TicketProblem.signIn {
+            guard account == identity, !Task.isCancelled else { return false }
+            booths = BoothInbox()
+        } catch { /* A transient error is not an acknowledgement. */ }
+        return false
+    }
+
+    func registerBoothAlerts(token: String, arabic: Bool, enabled: Bool, account: UUID) async throws {
+        guard signedIn, !signingOut, (booths.pushAvailable || !enabled),
+              let cookie = try await TicketTransport.sessionCookie(), identity == account,
+              cookie.value == verifiedSession, !signingOut else { throw TicketProblem.signIn }
+        try Task.checkCancellation()
+        try await TicketTransport.registerBoothAlerts(cookie, token: token, arabic: arabic, enabled: enabled)
+        let current = try await TicketTransport.sessionCookie()
+        guard current?.value == cookie.value, identity == account, !signingOut else { throw TicketProblem.signIn }
+    }
     private var observerTask: Task<Void, Never>?
     // Start WebKit's networking process for a cold launch into native
     // tickets. Never navigate, fetch a page or send a cookie here.
@@ -243,6 +293,64 @@ private final class TicketTransport: NSObject, URLSessionTaskDelegate {
         guard response.statusCode == 200, data.count <= 4_000_000,
               let count = CartSummary.guestCount(in: String(decoding: data, as: UTF8.self)) else { throw TicketProblem.unavailable }
         return count
+    }
+
+    private struct ApprovalCount: Decodable {
+        let unread: Int
+        let push_available: Bool?
+    }
+
+    @MainActor
+    static func boothInbox(_ cookie: HTTPCookie) async throws -> BoothInbox {
+        let url = URL(string: "https://elements.com.qa/events/api/booth-approvals/?ios=1")!
+        let request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 10)
+        let (data, http) = try await send(request, cookie: cookie)
+        try Task.checkCancellation()
+        if [401, 403].contains(http.statusCode) { throw TicketProblem.signIn }
+        guard http.statusCode == 200, data.count <= 8192 else { throw TicketProblem.unavailable }
+        let count = try JSONDecoder().decode(ApprovalCount.self, from: data)
+        guard (0...1_000_000).contains(count.unread) else { throw TicketProblem.unavailable }
+        var inbox = BoothInbox(count: count.unread, pushAvailable: count.push_available == true)
+        guard count.unread > 0 else { return inbox }
+        // The mobile checkout API also calls a failed card "declined".
+        // Only the authenticated list marks unread staff reviews. Read text,
+        // without running its acknowledgement script or sending a seen POST.
+        let list = URLRequest(url: LiveLinks.page("booth-requests/"),
+                              cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 10)
+        // Preserve the private unread signal if the details are unavailable.
+        guard let (page, response) = try? await send(list, cookie: cookie, mime: "text/html") else {
+            try Task.checkCancellation()
+            return inbox
+        }
+        try Task.checkCancellation()
+        if [401, 403].contains(response.statusCode) { throw TicketProblem.signIn }
+        if response.statusCode == 200, page.count <= 2_000_000, let text = String(data: page, encoding: .utf8) {
+            let decisions = BoothDecisions.read(text)
+            if decisions.accepted.count + decisions.declined.count == count.unread {
+                inbox.decisions = decisions
+            }
+        }
+        return inbox
+    }
+
+    private struct Registration: Encodable {
+        let token: String
+        let language: String
+        let enabled: Bool
+    }
+    private struct RegistrationReply: Decodable { let success: Bool }
+
+    @MainActor
+    static func registerBoothAlerts(_ cookie: HTTPCookie, token: String, arabic: Bool, enabled: Bool) async throws {
+        let url = LiveLinks.page("api/mobile/v1/booth-notifications")
+        var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 10)
+        request.httpMethod = "POST"
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.setValue("1", forHTTPHeaderField: "X-Elements-Booth")
+        request.httpBody = try JSONEncoder().encode(Registration(token: token, language: arabic ? "ar" : "en", enabled: enabled))
+        let (data, http) = try await send(request, cookie: cookie)
+        guard http.statusCode == 200, data.count <= 8192,
+              try JSONDecoder().decode(RegistrationReply.self, from: data).success else { throw TicketProblem.unavailable }
     }
 
     private struct LogoutResponse: Decodable {

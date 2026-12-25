@@ -81,5 +81,55 @@ struct StateChecks {
         browser.rejectPayment(from: event, candidate: hosted)
         precondition(browser.safePage == LiveLinks.page("order-history/"))
         print("PASS cart units and empty state, safe recovery, duplicate handoff, retry, cancellation return, shared table, no transfer replay")
+        checkBoothDecisions()
+    }
+}
+
+private extension StateChecks {
+    static func checkBoothDecisions() {
+        func row(_ id: String, _ status: String, marker: String? = nil) -> String {
+            let unread = marker.map { " data-ee-approval-id=\"\($0)\"" } ?? ""
+            return #"<li class="ee-card ee-order ee-order-history__order" data-order-id="\#(id)" data-booth-status="\#(status)"\#(unread)><div>طلبات الحجز</div></li>"#
+        }
+        let empty = BoothDecisions(accepted: [], declined: [])
+        let states = ["approved", "awaiting-payment", "checking-payment", "paid", "declined", "rejected"]
+        let mixed = states.enumerated().map { index, state in
+            let id = String(index + 1)
+            return row(id, state, marker: id)
+        }.joined(separator: "\n")
+        precondition(BoothDecisions.read("<ul>\(mixed)</ul>") ==
+            BoothDecisions(accepted: [1, 2, 3, 4], declined: [5, 6]))
+        for status in states {
+            precondition(BoothDecisions.read(row("7", status)) == empty)
+            precondition(BoothDecisions.read(row("7", status, marker: "77")) == empty)
+        }
+        for status in ["payment-declined", "failed", "expired", "payment-expired", "pending-payment",
+                       "pending-approval", "pending-verification", "checking", "cancelled", "APPROVED", ""] {
+            precondition(BoothDecisions.read(row("8", status, marker: "8")) == empty)
+        }
+        for id in ["", "0", "-1", "01", "1a", "1 2", "9223372036854775808"] {
+            precondition(BoothDecisions.read(row(id, "approved", marker: id)) == empty)
+        }
+        let approved = row("62", "approved", marker: "62")
+        let rejected = row("62", "rejected", marker: "62")
+        let other = row("90", "rejected", marker: "90")
+        for duplicate in [approved, rejected, row("62", "paid"), row("62", "declined", marker: "6")] {
+            precondition(BoothDecisions.read(approved + other + duplicate) ==
+                BoothDecisions(accepted: [], declined: [90]))
+        }
+        for invalid in [
+            approved.replacingOccurrences(of: "<li ", with: "<section "),
+            approved.replacingOccurrences(of: "ee-order-history__order", with: "unrelated"),
+            approved.replacingOccurrences(of: "data-order-id=", with: "data-order-id=\"62\" data-order-id="),
+            rejected.replacingOccurrences(of: "data-ee-approval-id=", with: "data-ee-approval-id=\"62\" data-ee-approval-id="),
+            approved.replacingOccurrences(of: "data-booth-status=", with: "data-booth-status=\"rejected\" data-booth-status="),
+            approved.replacingOccurrences(of: " data-ee-approval-id=", with: "><span data-ee-approval-id="),
+            "<!--\(approved)--><script>\(rejected)</script><template>\(other)</template>",
+            String(repeating: "x", count: 2_000_001) + approved,
+            (1...26).map { row(String($0), "approved", marker: String($0)) }.joined()
+        ] {
+            precondition(BoothDecisions.read(invalid) == empty)
+        }
+        print("PASS unread booth decisions, matched IDs, status variants, duplicate and malformed rows, payment-only exclusions")
     }
 }

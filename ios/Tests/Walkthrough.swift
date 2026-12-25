@@ -97,6 +97,33 @@ final class Walkthrough: XCTestCase {
         capture("32-After-publish")
     }
 
+    func testBoothDecisions() {
+        continueAfterFailure = false
+        for accepted in [true, false] {
+            let app = XCUIApplication()
+            app.launchArguments = ["-AppleLanguages", "(en)", "-elements.arabic", "NO", "-TestMember",
+                                   accepted ? "-TestAccepted" : "-TestDeclined"]
+            app.launch()
+            defer { app.terminate() }
+            let notice = app.buttons["booth.open"].firstMatch
+            XCTAssertTrue(notice.waitForExistence(timeout: 12))
+            XCTAssertTrue(notice.label.contains(accepted ? "Booth request accepted" : "Booth request declined"))
+            capture(accepted ? "33-Booth-accepted" : "34-Booth-declined")
+            app.buttons["booth.dismiss"].firstMatch.tap()
+            XCTAssertTrue(notice.waitForNonExistence(timeout: 6))
+            resume(app)
+            XCTAssertFalse(notice.exists)
+            app.buttons["Account"].firstMatch.tap()
+            let logout = app.buttons["account.signOut"].firstMatch
+            XCTAssertTrue(logout.waitForExistence(timeout: 8))
+            logout.tap()
+            XCTAssertTrue(logout.waitForNonExistence(timeout: 12))
+            app.buttons["Account"].firstMatch.tap()
+            XCTAssertTrue(app.buttons["Register"].firstMatch.waitForExistence(timeout: 10))
+            XCTAssertFalse(notice.exists)
+        }
+    }
+
     func testGuestAndResume() {
         continueAfterFailure = false
         let app = XCUIApplication()

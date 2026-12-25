@@ -31,6 +31,13 @@ replace('        var request = input', r'''        if ProcessInfo.processInfo.ar
             let url = input.url!
             let json: String
             switch (input.httpMethod ?? "",url.path) {
+            case ("GET","/events/api/booth-approvals"), ("GET","/events/api/booth-approvals/"):
+                let test = ProcessInfo.processInfo.arguments
+                let unread = test.contains("-TestAccepted") || test.contains("-TestDeclined")
+                json = unread ? #"{"unread":1}"# : #"{"unread":0}"#
+            case ("GET","/events/booth-requests"), ("GET","/events/booth-requests/"):
+                let state = ProcessInfo.processInfo.arguments.contains("-TestAccepted") ? "awaiting-payment" : "declined"
+                json = #"<li class="ee-card ee-order ee-order-history__order" data-order-id="15" data-booth-status="\#(state)" data-ee-approval-id="15"></li>"#
             case ("GET","/events/api/mobile/v1/cart"):
                 if ProcessInfo.processInfo.arguments.contains("-TestProfile") {
                     json = #"{"items":[{"quantity":2}]}"#
