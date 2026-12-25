@@ -33,7 +33,10 @@ private final class CookieOperation<Value> {
 // WebKit's completion handlers are optional. Explicitly wait for the store's
 // callback rather than returning as soon as a write or deletion is queued.
 extension WKHTTPCookieStore {
-    @MainActor static var customer: WKHTTPCookieStore { WKWebsiteDataStore.default().httpCookieStore }
+    // Keep a single owner for the observed cookie store, even before the first
+    // booking page opens and while a web sheet is being dismissed.
+    @MainActor static let customerData = WKWebsiteDataStore.default()
+    @MainActor static let customer = customerData.httpCookieStore
 
     @MainActor func elementsCookies() async throws -> [HTTPCookie] {
         try await CookieOperation<[HTTPCookie]>().run { reply in getAllCookies { reply($0) } }
@@ -100,26 +103,22 @@ final class CustomerSession: NSObject, ObservableObject, WKHTTPCookieStoreObserv
     private var cartRevision = 0
     private var verifiedSession: String?
     private var observerTask: Task<Void, Never>?
-    private var observing = false
+    // Start WebKit's networking process for a cold launch into native
+    // tickets. Never navigate, fetch a page or send a cookie here.
+    private var bootstrap: WKWebView?
 
-    // Changes can originate in a website only while the sheet is open.
-    // Native screens do a direct read on activation. Avoid registering a
-    // long-lived WebKit observer before the first browsing session.
-    func observeWebsite(_ open: Bool) {
-        guard observing != open else { return }
-        observing = open
-        if open {
-            WKHTTPCookieStore.customer.add(self)
-        } else {
-            WKHTTPCookieStore.customer.remove(self)
-            observerTask?.cancel()
-            observerTask = nil
-        }
+    override init() {
+        super.init()
+        let config = WKWebViewConfiguration()
+        config.websiteDataStore = WKHTTPCookieStore.customerData
+        bootstrap = WKWebView(frame: .zero, configuration: config)
+        WKHTTPCookieStore.customer.add(self)
+        WKHTTPCookieStore.customer.getAllCookies { [weak self] _ in self?.bootstrap = nil }
     }
 
     nonisolated func cookiesDidChange(in cookieStore: WKHTTPCookieStore) {
         Task { @MainActor [weak self] in
-            guard let self, self.observing, !self.signingOut else { return }
+            guard let self, !self.signingOut else { return }
             self.observerTask?.cancel()
             self.observerTask = Task { [weak self] in
                 try? await Task.sleep(for: .milliseconds(100))
@@ -198,8 +197,7 @@ private final class TicketTransport: NSObject, URLSessionTaskDelegate {
 
     @MainActor
     private static func webCookies() async throws -> [HTTPCookie] {
-        let store = WKHTTPCookieStore.customer
-        return try await store.elementsCookies()
+        try await WKHTTPCookieStore.customer.elementsCookies()
     }
 
     @MainActor

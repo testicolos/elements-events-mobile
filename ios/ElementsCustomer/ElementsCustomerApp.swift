@@ -154,7 +154,13 @@ private struct CustomerHome: View {
     @State private var appeared = false
 
     private var languageSwitch: some View {
-        Button { arabic.toggle() } label: {
+        Button {
+            // Change text, locale and reading direction together, outside any
+            // in-flight tab or disclosure animation.
+            var transaction = Transaction()
+            transaction.disablesAnimations = true
+            withTransaction(transaction) { arabic.toggle() }
+        } label: {
             ViewThatFits(in: .horizontal) {
                 Text(arabic ? "الإنجليزية" : "العربية").fixedSize()
                 Image(systemName: "globe")
@@ -185,6 +191,7 @@ private struct CustomerHome: View {
                     tab = .events
                 }
             }
+            .id(arabic)
             .padding(.leading, 17).padding(.trailing, 8).padding(.vertical, 7)
             Divider()
             Group {
@@ -221,6 +228,7 @@ private struct CustomerHome: View {
                     .accessibilityAddTraits(item == tab ? .isSelected : [])
                 }
             }
+            .id(arabic)
             .padding(.horizontal, 4).padding(.top, 4)
             .background(Color(white: 0.055).ignoresSafeArea())
         }
@@ -264,6 +272,7 @@ private struct AccountLinks: View {
     let didSignOut: () -> Void
     @State private var logoutFailed = false
     @State private var showingPrivacy = false
+    @State private var tableLinkExpanded = false
     @State private var invitation = ""
     @State private var invalidInvitation = false
 
@@ -303,7 +312,7 @@ private struct AccountLinks: View {
                 }
             }
             Section {
-                DisclosureGroup {
+                DisclosureGroup(isExpanded: $tableLinkExpanded) {
                     VStack(alignment: .leading, spacing: 12) {
                         Text(arabic
                              ? "ألصق رابط حصتك من صاحب الحجز. يمكنك مراجعة المبلغ والمهلة قبل الدفع."
@@ -333,6 +342,7 @@ private struct AccountLinks: View {
                 Text(arabic
                      ? "لتقسيم المبلغ، أضف طاولة واحدة إلى سلّة فارغة. يظهر خيار التقسيم عند الدفع إذا كان مفعّلاً لحسابك."
                      : "To split a bill, add one table to an empty cart. Eligible accounts can choose Split Payment at checkout.")
+                    .fixedSize(horizontal: false, vertical: true)
             }
             Section {
                 row("Help and contact", "المساعدة والتواصل", "envelope", "https://elements.com.qa/#elements-home-contact")
@@ -358,6 +368,11 @@ private struct AccountLinks: View {
                 }
             }
         }
+        // List reuses UIKit cells, including the prior language's text
+        // measurements and leading edge. Replace only those cells. Keep
+        // the active tab, session, disclosure state and draft outside it.
+        .id(arabic)
+        .multilineTextAlignment(.leading)
         .alert(arabic ? "تعذّر تسجيل الخروج" : "Couldn't sign out", isPresented: $logoutFailed) {
             Button(arabic ? "حسنًا" : "OK", role: .cancel) {}
         } message: {
@@ -378,7 +393,13 @@ private struct AccountLinks: View {
             open(external ? URL(string: path)! : LiveLinks.page(path))
         } label: {
             HStack {
-                Label(arabic ? ar : en, systemImage: icon)
+                Label {
+                    Text(verbatim: arabic ? ar : en)
+                        .lineLimit(nil)
+                        .fixedSize(horizontal: false, vertical: true)
+                } icon: {
+                    Image(systemName: icon)
+                }
                 Spacer()
                 Image(systemName: external ? "arrow.up.right" : "chevron.forward").font(.caption).foregroundStyle(.secondary)
             }

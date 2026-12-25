@@ -8,6 +8,16 @@ const assert = require('node:assert/strict');
 (async () => {
   const browser = await webkit.launch();
   try {
+    const account = await browser.newPage();
+    await account.route('**/*', route => route.fulfill({ body: '<html lang="ar" dir="rtl"><main class="ee-main"><input value="draft"></main></html>', contentType: 'text/html' }));
+    await account.goto('https://elements.com.qa/events/sign-in/');
+    const localize = fs.readFileSync(path.resolve(__dirname,'../ElementsCustomer/CustomerLanguage.js'),'utf8');
+    for (const lang of ['en','ar','en']) {
+      await account.evaluate('(function(arabic){\n'+localize+'\n})('+(lang==='ar')+')');
+      assert.deepEqual(await account.evaluate(()=>[document.documentElement.lang,document.documentElement.dir,document.querySelector('input').value]),[lang,lang==='ar'?'rtl':'ltr','draft']);
+    }
+    await account.close();
+    console.log('PASS English / Arabic / English, document direction restored and draft retained');
     for (const lang of ['en', 'ar']) {
       const page = await browser.newPage({viewport: {width:390, height:844}, isMobile:true, hasTouch:true});
       const html = '<html class="ee-page-loading" lang="' + lang + '"><header class="ee-site-header"><a data-ee-cart-count="0"><span class="ee-site-cart__count" hidden></span></a></header>' +

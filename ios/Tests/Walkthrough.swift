@@ -59,7 +59,7 @@ final class Walkthrough: XCTestCase {
         capture("03-Tickets-resumed")
     }
 
-    func testSignInResumeAndLanguages() {
+    func testSignInResume() {
         continueAfterFailure = false
         let app = XCUIApplication()
         app.launchArguments = ["-AppleLanguages", "(en)", "-elements.arabic", "NO"]
@@ -95,23 +95,55 @@ final class Walkthrough: XCTestCase {
         XCTAssertTrue(app.buttons["auth.google"].firstMatch.waitForExistence(timeout: 6))
         app.buttons["Close"].firstMatch.tap()
         XCTAssertTrue(account.waitForExistence(timeout: 6))
-        account.tap()
-        // Process arguments override defaults, including writes made by
-        // the language switch. Relaunch using the device language alone.
-        app.terminate()
+    }
+
+    func testAccountLanguageRoundTrip() {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        // A language override in process arguments would mask the user's
+        // preference and prevent the in-app switch from taking effect.
         app.launchArguments = ["-AppleLanguages", "(en)"]
+        app.launch()
+        defer { app.terminate() }
+        let account = app.buttons["Account"].firstMatch
+        let switchBack = app.buttons["الإنجليزية"].firstMatch
+        if switchBack.waitForExistence(timeout: 2) { switchBack.tap() }
+        XCTAssertTrue(account.waitForExistence(timeout: 10))
+        account.tap()
+        let signIn = app.buttons["Sign in"].firstMatch
+        let registration = app.buttons["Register"].firstMatch
+        XCTAssertTrue(registration.waitForExistence(timeout: 8))
+        capture("22-English-initial")
+        let initial = registration.frame
+        let tab = account.frame
+        app.buttons["العربية"].firstMatch.tap()
+        XCTAssertTrue(app.buttons["إنشاء حساب"].firstMatch.waitForExistence(timeout: 8))
+        capture("06-Arabic")
+        XCTAssertFalse(registration.exists)
+        XCTAssertTrue(app.buttons["تسجيل الدخول"].firstMatch.isHittable)
+        XCTAssertLessThan(app.buttons["الحساب"].firstMatch.frame.midX, app.frame.midX)
+        switchBack.tap()
+        XCTAssertTrue(registration.waitForExistence(timeout: 8))
+        capture("23-English-restored")
+        XCTAssertTrue(signIn.isHittable && registration.isHittable)
+        XCTAssertFalse(app.buttons["إنشاء حساب"].firstMatch.exists)
+        XCTAssertEqual(account.frame.midX, tab.midX, accuracy: 1)
+        XCTAssertEqual(registration.frame.width, initial.width, accuracy: 1)
+        XCTAssertEqual(registration.frame.minX, initial.minX, accuracy: 1)
+        XCTAssertTrue(app.buttons["Terms and conditions"].firstMatch.exists)
+        XCTAssertTrue(app.buttons["Help and contact"].firstMatch.exists)
+        app.terminate()
         app.launch()
         XCTAssertTrue(account.waitForExistence(timeout: 10))
         account.tap()
-        app.buttons["العربية"].firstMatch.tap()
-        XCTAssertTrue(app.buttons["إنشاء حساب"].firstMatch.waitForExistence(timeout: 6))
-        capture("06-Arabic")
+        XCTAssertTrue(registration.waitForExistence(timeout: 8))
+        capture("24-English-relaunch")
     }
 
     func testMemberFixture() {
         continueAfterFailure = false
         let app = XCUIApplication()
-        app.launchArguments = ["-AppleLanguages", "(en)", "-elements.arabic", "NO", "-TestMember"]
+        app.launchArguments = ["-AppleLanguages", "(en)", "-TestMember"]
         app.launch()
         defer { app.terminate() }
         let account = app.buttons["Account"].firstMatch
@@ -123,6 +155,14 @@ final class Walkthrough: XCTestCase {
         let cart = app.buttons["customer.cart"].firstMatch
         XCTAssertEqual(cart.value as? String,"3")
         capture("07-Fixture-account")
+        app.buttons["العربية"].firstMatch.tap()
+        XCTAssertTrue(app.buttons["محفظتي"].firstMatch.waitForExistence(timeout: 8))
+        capture("25-Member-Arabic")
+        app.buttons["الإنجليزية"].firstMatch.tap()
+        XCTAssertTrue(app.buttons["My wallet"].firstMatch.waitForExistence(timeout: 8))
+        XCTAssertTrue(app.buttons["Orders and receipts"].firstMatch.exists)
+        XCTAssertEqual(logout.label, "Sign out")
+        capture("26-Member-English")
         resume(app)
         XCTAssertTrue(logout.waitForExistence(timeout: 8))
         XCTAssertEqual(cart.value as? String,"3")

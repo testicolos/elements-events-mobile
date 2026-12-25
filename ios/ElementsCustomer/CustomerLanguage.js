@@ -24,9 +24,11 @@ if (deletion) {
         }
     }
 }
+// Restore both attributes on the English leg as well. Native navigation
+// requests the corresponding copy from the site using its lang parameter.
+document.documentElement.lang = arabic ? 'ar' : 'en';
+document.documentElement.dir = arabic ? 'rtl' : 'ltr';
 if (!arabic) return;
-document.documentElement.lang = 'ar';
-document.documentElement.dir = 'rtl';
 const copy = new Map([
     ['Delete account', 'حذف الحساب'],
     ['Account email', 'البريد الإلكتروني للحساب'],

@@ -39,5 +39,6 @@ extension Walkthrough {
         XCTAssertTrue(app.webViews.staticTexts["Payment successful"].firstMatch.waitForExistence(timeout: 15))
         XCTAssertFalse(cancel.exists)
         capture("21-Offline-paid")
+        XCTAssertEqual(app.buttons["customer.cart"].firstMatch.value as? String, "0")
     }
 }

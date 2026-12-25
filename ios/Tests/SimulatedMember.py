@@ -32,7 +32,8 @@ replace('        var request = input', r'''        if ProcessInfo.processInfo.ar
             let json: String
             switch (input.httpMethod ?? "",url.path) {
             case ("GET","/events/api/mobile/v1/cart"):
-                json = #"{"items":[{"quantity":2},{"quantity":6,"table_count":1}]}"#
+                json = (ProcessInfo.processInfo.arguments.contains("-TestCheckout") && UserDefaults.standard.bool(forKey: "fixture.paymentConfirmed")) ?
+                    #"{"items":[]}"# : #"{"items":[{"quantity":2},{"quantity":6,"table_count":1}]}"#
             case ("GET","/events/api/mobile/v1/tickets"):
                 json = #"{"tickets":[{"id":101,"title":"Doha evening","name":"General admission","date":"29 January 2027, 7:00 pm Doha time","venue":"Doha","status":"ready"}]}"#
             case ("POST","/events/api/mobile/v1/logout"):
@@ -54,12 +55,14 @@ replace('    private func start() {', r'''    let fixture = ProcessInfo.processI
     private var reads = 0
     private var inlinePage: URL?
     private func renderFixture(_ url: URL) {
+        if handoffs == 0 { UserDefaults.standard.removeObject(forKey: "fixture.paymentConfirmed") }
         let body: String
         if url.path.contains("payment-return") {
             reads += 1
             if handoffs == 2 {
                 body = #"<section data-payment-result="failed"><h1>Payment failed</h1><a href="checkout-fixture://open">Retry payment</a></section>"#
             } else if handoffs == 3 && reads > 1 {
+                UserDefaults.standard.set(true, forKey: "fixture.paymentConfirmed")
                 body = #"<section data-payment-result="paid"><h1>Payment successful</h1><p>One test ticket issued.</p></section>"#
             } else {
                 body = """
