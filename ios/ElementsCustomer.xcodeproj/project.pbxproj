@@ -21,6 +21,10 @@
 		BDBC11000000000000000003 /* CalendarEvent.swift in Sources */ = {isa = PBXBuildFile; fileRef = BDBC12000000000000000003 /* CalendarEvent.swift */; };
 		BDBC11000000000000000004 /* AuthOptions.swift in Sources */ = {isa = PBXBuildFile; fileRef = BDBC12000000000000000004 /* AuthOptions.swift */; };
 		BDBC11000000000000000005 /* BoothAlerts.swift in Sources */ = {isa = PBXBuildFile; fileRef = BDBC12000000000000000005 /* BoothAlerts.swift */; };
+		BDBC11000000000000000006 /* PaymentOutcomeView.swift in Sources */ = {isa = PBXBuildFile; fileRef = BDBC12000000000000000006 /* PaymentOutcomeView.swift */; };
+		BDBC11000000000000000007 /* LaunchCurtain.swift in Sources */ = {isa = PBXBuildFile; fileRef = BDBC12000000000000000007 /* LaunchCurtain.swift */; };
+		BC290000000000000000000B /* ElementsShowcase.swift in Sources */ = {isa = PBXBuildFile; fileRef = BC290000000000000000001D /* ElementsShowcase.swift */; };
+		BC290000000000000000000C /* ShowcaseMedia in Resources */ = {isa = PBXBuildFile; fileRef = BC290000000000000000001E /* ShowcaseMedia */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
@@ -40,6 +44,10 @@
 		BDBC12000000000000000003 /* CalendarEvent.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CalendarEvent.swift; sourceTree = "<group>"; };
 		BDBC12000000000000000004 /* AuthOptions.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AuthOptions.swift; sourceTree = "<group>"; };
 		BDBC12000000000000000005 /* BoothAlerts.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BoothAlerts.swift; sourceTree = "<group>"; };
+		BDBC12000000000000000006 /* PaymentOutcomeView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PaymentOutcomeView.swift; sourceTree = "<group>"; };
+		BDBC12000000000000000007 /* LaunchCurtain.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LaunchCurtain.swift; sourceTree = "<group>"; };
+		BC290000000000000000001D /* ElementsShowcase.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ElementsShowcase.swift; sourceTree = "<group>"; };
+		BC290000000000000000001E /* ShowcaseMedia */ = {isa = PBXFileReference; lastKnownFileType = folder; path = ShowcaseMedia; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXVariantGroup section */
@@ -81,7 +89,11 @@
 				BDBC12000000000000000003 /* CalendarEvent.swift */,
 				BDBC12000000000000000004 /* AuthOptions.swift */,
 				BDBC12000000000000000005 /* BoothAlerts.swift */,
+				BDBC12000000000000000006 /* PaymentOutcomeView.swift */,
+				BDBC12000000000000000007 /* LaunchCurtain.swift */,
 				BC2900000000000000000011 /* ElementsCustomerApp.swift */,
+				BC290000000000000000001D /* ElementsShowcase.swift */,
+				BC290000000000000000001E /* ShowcaseMedia */,
 				BC2900000000000000000012 /* LiveLinks.swift */,
 				BC2900000000000000000013 /* Catalog.swift */,
 				BC2900000000000000000014 /* EventBrowser.swift */,
@@ -167,6 +179,7 @@
 				BDBC11000000000000000002 /* CustomerBridge.js in Resources */,
 				BC2900000000000000000009 /* CustomerLanguage.js in Resources */,
 				BC290000000000000000000A /* InfoPlist.strings in Resources */,
+				BC290000000000000000000C /* ShowcaseMedia in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -181,11 +194,14 @@
 				BDBC11000000000000000003 /* CalendarEvent.swift in Sources */,
 				BDBC11000000000000000004 /* AuthOptions.swift in Sources */,
 				BDBC11000000000000000005 /* BoothAlerts.swift in Sources */,
+				BDBC11000000000000000006 /* PaymentOutcomeView.swift in Sources */,
+				BDBC11000000000000000007 /* LaunchCurtain.swift in Sources */,
 				BC2900000000000000000001 /* ElementsCustomerApp.swift in Sources */,
 				BC2900000000000000000002 /* LiveLinks.swift in Sources */,
 				BC2900000000000000000003 /* Catalog.swift in Sources */,
 				BC2900000000000000000004 /* EventBrowser.swift in Sources */,
 				BC2900000000000000000005 /* Tickets.swift in Sources */,
+				BC290000000000000000000B /* ElementsShowcase.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -199,7 +215,7 @@
 				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
 				CODE_SIGN_STYLE = Automatic;
 				"CODE_SIGN_ENTITLEMENTS[sdk=iphoneos*]" = ElementsCustomer/SignIn.entitlements;
-				CURRENT_PROJECT_VERSION = 7;
+				CURRENT_PROJECT_VERSION = 10;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_KEY_CFBundleDisplayName = "Elements";
 				INFOPLIST_KEY_ITSAppUsesNonExemptEncryption = NO;
@@ -231,7 +247,7 @@
 				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
 				CODE_SIGN_STYLE = Automatic;
 				"CODE_SIGN_ENTITLEMENTS[sdk=iphoneos*]" = ElementsCustomer/SignIn.entitlements;
-				CURRENT_PROJECT_VERSION = 7;
+				CURRENT_PROJECT_VERSION = 10;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_KEY_CFBundleDisplayName = "Elements";
 				INFOPLIST_KEY_ITSAppUsesNonExemptEncryption = NO;

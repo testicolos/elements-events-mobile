@@ -6,6 +6,7 @@ import android.content.SharedPreferences;
 import android.graphics.Bitmap;
 import android.os.Bundle;
 import android.text.InputType;
+import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.View;
 import android.view.WindowManager;
@@ -37,11 +38,13 @@ public final class MainActivity extends ElementsActivity {
     SharedPreferences prefs;
     private final ExecutorService worker = Executors.newFixedThreadPool(2);
     private final EventFeed feed = new EventFeed(this);
+    private ElementsShowcase showcase;
     private LinearLayout content;
+    private LaunchCurtain curtain;
     private int page, generation;
     private boolean webOpened, signingOut;
-    private static final int PRIVACY = 5, QR = 6;
-    private static final int[] ICONS = {R.drawable.ic_events, R.drawable.ic_saved, R.drawable.ic_cart,
+    private static final int ELEMENTS = 2, PRIVACY = 5, QR = 6;
+    private static final int[] ICONS = {R.drawable.ic_events, R.drawable.ic_saved, R.drawable.mark,
             R.drawable.ic_tickets, R.drawable.ic_account};
 
     @Override protected void onCreate(Bundle state) {
@@ -49,7 +52,8 @@ public final class MainActivity extends ElementsActivity {
         prefs = getSharedPreferences("elements", MODE_PRIVATE);
         setup(prefs.getBoolean("ar","ar".equals(Locale.getDefault().getLanguage())),this::goBack);
         if (state == null) showInitial();
-        else tab(state.getInt("tab",0));
+        else tab(state.getInt("tab",ELEMENTS));
+        curtain = LaunchCurtain.showOnce(this, state, () -> curtain = null);
     }
 
     @Override protected void onSaveInstanceState(Bundle state) {
@@ -58,11 +62,12 @@ public final class MainActivity extends ElementsActivity {
     }
 
     private void showInitial() {
-        tab(0);
+        tab(ELEMENTS);
         acceptLink(getIntent());
     }
     @Override protected void onNewIntent(Intent intent) {
         super.onNewIntent(intent);
+        if (curtain != null) curtain.dismiss();
         acceptLink(intent);
     }
     private void acceptLink(Intent intent) {
@@ -93,12 +98,18 @@ public final class MainActivity extends ElementsActivity {
         if (webOpened && content != null && (page == 3 || page == 4)) tab(page);
         webOpened = false;
     }
+    @Override protected void onPause() {
+        if (curtain != null) curtain.dismiss();
+        super.onPause();
+    }
     @Override protected void onStop() {
+        if (showcase != null) showcase.stopFilm();
         if (page == QR) tab(3);
         super.onStop();
     }
     @Override protected void onDestroy() {
         generation++;
+        if (showcase != null) showcase.dismiss();
         feed.close();
         worker.shutdownNow();
         super.onDestroy();
@@ -106,15 +117,14 @@ public final class MainActivity extends ElementsActivity {
     private void goBack() {
         if (page == PRIVACY) tab(4);
         else if (page == QR) tab(3);
-        else if (page != 0) tab(0);
+        else if (page != ELEMENTS) tab(ELEMENTS);
         else finish();
     }
 
     void tab(int index) {
-        if (index == 2) {
-            if (content == null) tab(0);
-            openWeb("cart/");
-            return;
+        if (showcase != null) {
+            showcase.dismiss();
+            showcase = null;
         }
         page = index;
         generation++;
@@ -123,6 +133,9 @@ public final class MainActivity extends ElementsActivity {
         else getWindow().clearFlags(WindowManager.LayoutParams.FLAG_SECURE);
         LinearLayout header = row();
         header.setPadding(dp(14),dp(6),dp(10),dp(6));
+        // The cart occupies the physical top-right corner in both languages.
+        ImageView cart = iconButton(R.drawable.ic_cart,t("Cart","السلة"),() -> openWeb("cart/"));
+        if (arabic) header.addView(cart,lp(dp(48),dp(48)));
         if (page >= PRIVACY)
             header.addView(iconButton(R.drawable.ic_back,t("Back","رجوع"),this::goBack),lp(dp(48),dp(48)));
         else {
@@ -135,11 +148,15 @@ public final class MainActivity extends ElementsActivity {
         name.setLetterSpacing(.09f);
         name.setTextDirection(View.TEXT_DIRECTION_LTR);
         name.setTextAlignment(View.TEXT_ALIGNMENT_VIEW_START);
+        name.setMaxLines(1);
+        name.setAutoSizeTextTypeUniformWithConfiguration(9,15,1,TypedValue.COMPLEX_UNIT_DIP);
         brand.addView(name);
         TextView subtitle = text("EXPERIENCE",10,SECONDARY,true);
         subtitle.setLetterSpacing(.19f);
         subtitle.setTextDirection(View.TEXT_DIRECTION_LTR);
         subtitle.setTextAlignment(View.TEXT_ALIGNMENT_VIEW_START);
+        subtitle.setMaxLines(1);
+        subtitle.setAutoSizeTextTypeUniformWithConfiguration(7,10,1,TypedValue.COMPLEX_UNIT_DIP);
         brand.addView(subtitle);
         header.addView(brand,flex());
         if (page == 0 || page == 3)
@@ -150,8 +167,12 @@ public final class MainActivity extends ElementsActivity {
         TextView language = text(t("العربية","English"),14,WHITE,true);
         pressable(language,0,0,16,() -> setArabic(!arabic));
         language.setMinHeight(dp(48));
+        language.setMaxLines(1);
+        language.setMaxWidth(dp(88));
+        language.setAutoSizeTextTypeUniformWithConfiguration(12,16,1,TypedValue.COMPLEX_UNIT_DIP);
         pad(language,10,4);
         header.addView(language);
+        if (!arabic) header.addView(cart,lp(dp(48),dp(48)));
         root.addView(header,lp(MATCH,WRAP));
         divider(root);
 
@@ -167,14 +188,14 @@ public final class MainActivity extends ElementsActivity {
         };
         content.setOrientation(LinearLayout.VERTICAL);
         content.setGravity(Gravity.START);
-        content.setPadding(dp(18),dp(21),dp(18),dp(28));
+        if (page != ELEMENTS) content.setPadding(dp(18),dp(21),dp(18),dp(28));
         content.setFocusableInTouchMode(true);
         scroll.addView(content,new FrameLayout.LayoutParams(MATCH,WRAP,Gravity.CENTER_HORIZONTAL));
         root.addView(scroll,new LinearLayout.LayoutParams(MATCH,0,1));
         divider(root);
         LinearLayout nav = row();
         nav.setBackgroundColor(NAV);
-        String[] labels = {t("Events","الفعاليات"),t("Saved","المحفوظات"),t("Cart","السلة"),
+        String[] labels = {t("Events","الفعاليات"),t("Saved","المحفوظات"),t("Elements","إليمنتس"),
                 t("Tickets","التذاكر"),t("Account","الحساب")};
         for (int i=0;i<ICONS.length;i++) {
             final int target = i;
@@ -184,9 +205,10 @@ public final class MainActivity extends ElementsActivity {
             item.setSelected(selected);
             pressable(item,0,0,12,() -> tab(target));
             pad(item,1,8);
-            ImageView symbol = icon(ICONS[i],selected ? RED : SECONDARY);
+            ImageView symbol = icon(ICONS[i],i == ELEMENTS ? 0 : selected ? RED : SECONDARY);
             if (selected) symbol.setBackground(shape(0xff391921,0,17));
-            pad(symbol,13,5);
+            if (i == ELEMENTS) pad(symbol,11,3);
+            else pad(symbol,13,5);
             item.addView(symbol,lp(dp(48),dp(32)));
             gap(item,3);
             TextView label = text(labels[i],11,selected ? RED : SECONDARY,true);
@@ -197,6 +219,10 @@ public final class MainActivity extends ElementsActivity {
         root.addView(nav,lp(MATCH,WRAP));
         switch(page) {
             case 0: case 1: feed.show(content, page == 1); break;
+            case ELEMENTS:
+                showcase = new ElementsShowcase(this);
+                showcase.show(content);
+                break;
             case 3: tickets(); break;
             case 4: account(); break;
             case PRIVACY: notice(); break;

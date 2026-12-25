@@ -1,5 +1,5 @@
 // Injected in WKContentWorld.defaultClient in the top frame only. The page
-// supplies a count, never credentials, payment URLs or authorization decisions.
+// supplies a count and readiness signals, never credentials, payment URLs or authorization decisions.
 (() => {
   'use strict';
   if (location.origin !== 'https://elements.com.qa' || !location.pathname.startsWith('/events/')) return;
@@ -16,6 +16,15 @@
   document.addEventListener('visibilitychange', reveal);
   window.addEventListener('pageshow', reveal);
   reveal();
+  // Images and videos can finish long after the server-rendered HTML.
+  // Notify native code only that the document can be inspected. Never
+  // pass payment status, identifiers or event text through the bridge.
+  const ready = window.webkit?.messageHandlers?.elementsReady;
+  if (/^\/events\/payment-return\/?$/.test(location.pathname)) {
+    if (main.querySelector('[data-payment-result]')) ready?.postMessage('result');
+  } else if (main.querySelector('article.ee-event-detail .ee-event-detail__meta time[datetime]')) {
+    ready?.postMessage('event');
+  }
   const header = document.querySelector('header.ee-site-header');
   const cart = header?.querySelector('[data-ee-cart-count]');
   const badge = cart?.querySelector('.ee-site-cart__count');

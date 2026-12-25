@@ -6,6 +6,8 @@ import android.content.Intent;
 import android.net.Uri;
 import android.os.Bundle;
 import android.os.Message;
+import android.os.SystemClock;
+import android.view.Gravity;
 import android.view.View;
 import android.webkit.CookieManager;
 import android.webkit.ValueCallback;
@@ -16,9 +18,13 @@ import android.webkit.WebResourceResponse;
 import android.webkit.WebSettings;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
+import android.widget.FrameLayout;
 import android.widget.LinearLayout;
 import android.widget.ProgressBar;
+import android.widget.ScrollView;
 import android.widget.TextView;
+
+import org.json.JSONObject;
 
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
@@ -40,6 +46,14 @@ public final class CheckoutActivity extends ElementsActivity {
     private volatile String submitted, recovery;
     private volatile boolean posted;
     private boolean failed;
+    private FrameLayout body;
+    private ScrollView waiting;
+    private String paymentUrl;
+    private boolean resumed, paymentLoaded;
+    private long checkStarted;
+    private int checkGeneration;
+    private final Runnable nextCheck = this::refreshPayment;
+    private static final long CHECK_INTERVAL_MS = 1000;
     private static final int IMAGE = 19;
     private static final String SHELL = """
         (() => {
@@ -85,7 +99,11 @@ public final class CheckoutActivity extends ElementsActivity {
         languageJS = language();
         web = new WebView(this);
         web.setBackgroundColor(BG);
-        root.addView(web,new LinearLayout.LayoutParams(MATCH,0,1));
+        body = new FrameLayout(this);
+        body.addView(web);
+        waiting = waitPanel();
+        body.addView(waiting);
+        root.addView(body,new LinearLayout.LayoutParams(MATCH,0,1));
         WebSettings settings = web.getSettings();
         settings.setAllowFileAccess(false);
         settings.setAllowContentAccess(false);
@@ -98,7 +116,92 @@ public final class CheckoutActivity extends ElementsActivity {
         CookieManager.getInstance().setAcceptThirdPartyCookies(web,false);
         web.setWebViewClient(new Navigation());
         web.setWebChromeClient(new Chrome());
-        load(state == null ? initial : state.getString("recovery",initial));
+        String restore = state == null ? initial : state.getString("recovery",initial);
+        if (state != null && restore.equals(state.getString("hostedReturn"))) loadHostedReturn(restore);
+        else load(restore);
+    }
+
+    private ScrollView waitPanel() {
+        ScrollView panel = new ScrollView(this);
+        panel.setFillViewport(true);
+        panel.setBackgroundColor(BG);
+        panel.setClickable(true);
+        panel.setVisibility(View.GONE);
+        LinearLayout message = stack();
+        message.setGravity(Gravity.CENTER);
+        pad(message,24,24);
+        message.addView(new ProgressBar(this),lp(dp(40),dp(40)));
+        gap(message,20);
+        TextView caption = text(t("Please wait while we verify your payment.",
+                "يرجى الانتظار بينما نتحقق من عملية الدفع."),18,WHITE,true);
+        caption.setGravity(Gravity.CENTER);
+        caption.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
+        message.addView(caption);
+        gap(message,24);
+        message.addView(button(t("View orders","عرض الطلبات"),() -> {
+            stopVerification();
+            load(Links.page("order-history/",arabic));
+        }));
+        panel.addView(message);
+        return panel;
+    }
+
+    // Only Links.status supplies this URL after a verified hosted handoff. Never infer it
+    // from a link in page content or a user-provided destination. Table shares use their own page.
+    private void loadHostedReturn(String url) {
+        if (url.startsWith(Links.ROOT + "payment-return/?id=")) {
+            paymentUrl = url;
+            posted = true;
+            checkStarted = SystemClock.uptimeMillis();
+            waiting.setVisibility(View.VISIBLE);
+            web.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS);
+            progress.setVisibility(View.INVISIBLE);
+        }
+        load(url);
+    }
+
+    private void cancelCheck() {
+        checkGeneration++;
+        if (web != null) web.removeCallbacks(nextCheck);
+    }
+
+    private void stopVerification() {
+        cancelCheck();
+        paymentLoaded = false;
+        paymentUrl = null;
+        waiting.setVisibility(View.GONE);
+        web.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_AUTO);
+    }
+
+    private boolean currentPayment() {
+        return resumed && !failed && !isFinishing() && web != null && pending == null
+                && paymentLoaded && paymentUrl != null && paymentUrl.equals(web.getUrl());
+    }
+
+    private void inspectPayment() {
+        if (!currentPayment()) return;
+        cancelCheck();
+        int generation = checkGeneration;
+        String script = "location.href === " + JSONObject.quote(paymentUrl)
+                + " && !!document.querySelector('main [data-payment-result=\"checking\"],main [data-payment-result=\"pending\"]')";
+        web.evaluateJavascript(script,result -> {
+            if (generation != checkGeneration || !currentPayment()) return;
+            if (!"true".equals(result)) {
+                // Reveal the actual server document, including errors or missing status.
+                stopVerification();
+                return;
+            }
+            long elapsed = SystemClock.uptimeMillis() - checkStarted;
+            web.postDelayed(nextCheck,Math.max(0L,CHECK_INTERVAL_MS - elapsed));
+        });
+    }
+
+    private void refreshPayment() {
+        if (!currentPayment()) return;
+        paymentLoaded = false;
+        checkStarted = SystemClock.uptimeMillis();
+        // A new GET in the same authenticated WebView. Never reload a form or the gateway.
+        web.loadUrl(paymentUrl);
     }
 
     private String language() {
@@ -143,6 +246,7 @@ public final class CheckoutActivity extends ElementsActivity {
     }
     private void error() {
         if (web == null || isFinishing()) return;
+        stopVerification();
         failed = true;
         web.setVisibility(View.GONE);
         progress.setVisibility(View.INVISIBLE);
@@ -151,18 +255,22 @@ public final class CheckoutActivity extends ElementsActivity {
     @Override protected void onSaveInstanceState(Bundle state) {
         super.onSaveInstanceState(state);
         state.putString("recovery",pending != null ? pending : recovery);
+        state.putString("hostedReturn",pending != null ? pending : paymentUrl);
     }
     @Override protected void onResume() {
         super.onResume();
         if (web == null) return;
+        resumed = true;
         web.onResume();
         if (pending != null) {
             String url = pending;
             pending = null;
-            load(url);
-        }
+            loadHostedReturn(url);
+        } else inspectPayment();
     }
     @Override protected void onPause() {
+        resumed = false;
+        cancelCheck();
         if (web != null) {
             web.onPause();
             CookieManager.getInstance().flush();
@@ -170,9 +278,10 @@ public final class CheckoutActivity extends ElementsActivity {
         super.onPause();
     }
     @Override protected void onDestroy() {
+        cancelCheck();
         if (picker != null) picker.onReceiveValue(null);
         if (web != null) {
-            root.removeView(web);
+            body.removeView(web);
             web.stopLoading();
             web.destroy();
             web = null;
@@ -192,6 +301,7 @@ public final class CheckoutActivity extends ElementsActivity {
                 return !(Links.customer(next) || next.equals("about:blank")
                         || next.startsWith("https://www.google.com/maps/") || next.startsWith("https://maps.google.com/maps/"));
             }
+            if (paymentUrl != null && (!paymentUrl.equals(next) || request.hasGesture())) stopVerification();
             if (Links.customer(next)) {
                 if (request.hasGesture() && next.matches("https://elements\\.com\\.qa/events/?(?:\\?lang=(?:en|ar))?")) {
                     finish();
@@ -236,21 +346,35 @@ public final class CheckoutActivity extends ElementsActivity {
         }
         @Override public void onPageStarted(WebView view, String url, android.graphics.Bitmap icon) {
             if (!Links.customer(url)) { view.stopLoading(); error(); return; }
+            if (paymentUrl != null) {
+                if (!paymentUrl.equals(url)) stopVerification();
+                else {
+                    cancelCheck();
+                    paymentLoaded = false;
+                }
+            }
             title.setText(label(url));
             if (submitted == null) recovery = url;
         }
         @Override public void onPageFinished(WebView view, String url) {
             if (failed || !Links.customer(url) || pending != null || web == null) return;
+            if (!url.equals(view.getUrl())) return;
             submitted = null;
             view.evaluateJavascript(SHELL,null);
             if (!languageJS.isEmpty()) view.evaluateJavascript(languageJS,null);
             CookieManager.getInstance().flush();
+            if (url.equals(paymentUrl)) {
+                paymentLoaded = true;
+                inspectPayment();
+            }
         }
         @Override public void onReceivedError(WebView view, WebResourceRequest request, WebResourceError failure) {
             if (request.isForMainFrame() && pending == null && Links.customer(request.getUrl().toString())) error();
         }
         @Override public void onReceivedHttpError(WebView view, WebResourceRequest request, WebResourceResponse response) {
-            if (request.isForMainFrame() && response.getStatusCode() >= 500) error();
+            if (!request.isForMainFrame()) return;
+            if (response.getStatusCode() >= 500) error();
+            else if (paymentUrl != null) stopVerification();
         }
         @Override public void onFormResubmission(WebView view, Message dontResend, Message resend) {
             dontResend.sendToTarget();
@@ -259,7 +383,7 @@ public final class CheckoutActivity extends ElementsActivity {
     private final class Chrome extends WebChromeClient {
         @Override public void onProgressChanged(WebView view, int value) {
             progress.setProgress(value);
-            progress.setVisibility(value < 100 && !failed ? View.VISIBLE : View.INVISIBLE);
+            progress.setVisibility(value < 100 && !failed && paymentUrl == null ? View.VISIBLE : View.INVISIBLE);
         }
         @Override public boolean onShowFileChooser(WebView view, ValueCallback<Uri[]> callback, FileChooserParams params) {
             if (!Links.customer(view.getUrl())) return false;

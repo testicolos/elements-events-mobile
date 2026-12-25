@@ -1,8 +1,8 @@
 # Elements Events for iPhone
 
-**Release candidate 1.0.1 (7) · Shiptavio · Hold for verification**
+**Release candidate 1.0.1 (10) · Shiptavio · Hold for verification**
 
-This is an update to the existing Elements Events iPhone listing. Keep `com.shiptavio.elements`, the original signing organization and the shared `ElementsCustomer` scheme. The baseline in GitHub is 1.0.0 (3). Verify the last uploaded build in App Store Connect before signing. Increase both target configurations together if build 7 is already in use. Do not create a new listing or App ID.
+This is an update to the existing Elements Events iPhone listing. Keep `com.shiptavio.elements`, the original signing organization and the shared `ElementsCustomer` scheme. The baseline in GitHub is 1.0.0 (3). Verify the last uploaded build in App Store Connect before signing. Increase both target configurations together if build 10 is already in use. Do not create a new listing or App ID.
 
 ## Build on a Mac
 
@@ -22,6 +22,12 @@ Use `cd ios && bash Tests/Verify.sh` for an unsigned rebuild, Swift checks and i
 Use the full revision in the Actions run and the source-revision.txt file inside the unsigned-iphone artifact. The device IPA is for BrowserStack test signing. The iPhone-checks artifact from the same run includes the matching unmodified Simulator app. The disposable UI tests exercise the app with simulated checkout and member data. They do not verify live authorization or settlement.
 
 Card entry uses an isolated WebKit window with no injected scripts or customer session. A top-level Elements callback dismisses it and the original customer view requests its stored result. Never use a callback status as proof. Keep the foreground result view covered while the server is still deciding. A verified failure must end the attempt without Retry or automatic cart restoration. Explicit cancellation of an unpaid reservation is a separate action. Verify issuer redirects, 3DS, Apple Pay availability and cancellation on a controlled physical device before submission.
+
+## Checkout confirmation and launch
+
+A verified result for the current hosted attempt appears in a native page above the authenticated browser. My tickets and Orders keep the same customer session. Done intentionally leaves the checkout. Issuance still pending must never claim that tickets are ready. Unresolved status stays covered with a bilingual waiting message and an Orders exit. The active screen asks Elements for a verified update at most once per second, with no overlapping requests. Slower server responses can extend the wait. Confirmed failure offers no retry. The server still determines payment, stock and ticket issuance.
+
+Both apps open to the Elements tab. The native Events tab remains accessible. On iPhone, Apple and Google sign-in appear at the bottom of Account, Sign in and Register. The launch animation uses the three homepage panels, moving upward in 800 ms with a 120 ms stagger. It runs once at startup, skips Reduce Motion and never waits for the network. The UI test holds the first frame in a disposable copy to capture it.
 
 ## Admin changes
 

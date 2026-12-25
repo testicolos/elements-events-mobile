@@ -31,7 +31,7 @@ extension Walkthrough {
         open.tap()
         XCTAssertTrue(callback.waitForExistence(timeout: 24), "The isolated checkout did not show its offline return")
         callback.tap()
-        XCTAssertTrue(app.webViews.staticTexts["Payment failed"].firstMatch.waitForExistence(timeout: 24))
+        XCTAssertTrue(app.staticTexts["Payment failed"].firstMatch.waitForExistence(timeout: 24))
         XCTAssertFalse(close.exists)
         XCTAssertFalse(prompts.firstMatch.exists)
         let refusedActions = NSPredicate(format: "label BEGINSWITH[c] 'Retry' OR label BEGINSWITH[c] 'Cancel'")
@@ -39,7 +39,10 @@ extension Walkthrough {
         XCTAssertFalse(app.links.matching(refusedActions).firstMatch.exists)
         XCTAssertFalse(open.exists)
         capture("19-Offline-failure")
-        let leave = app.buttons["Close"].firstMatch
+        XCTAssertTrue(app.buttons["result.orders"].firstMatch.exists)
+        XCTAssertFalse(app.buttons["result.tickets"].firstMatch.exists)
+        XCTAssertFalse(app.webViews.firstMatch.exists)
+        let leave = app.buttons["result.done"].firstMatch
         leave.tap()
         XCTAssertTrue(leave.waitForNonExistence(timeout: 24))
         cart.tap()
@@ -50,14 +53,28 @@ extension Walkthrough {
         let started = ProcessInfo.processInfo.systemUptime
         callback.tap()
         XCTAssertTrue(wait.waitForExistence(timeout: 24))
+        let message = app.staticTexts["payment.waiting.message"].firstMatch
+        XCTAssertTrue(message.waitForExistence(timeout: 2))
+        XCTAssertEqual(message.label, "Please wait while we verify your payment.")
         XCTAssertFalse(prompts.firstMatch.exists)
         capture("20-Offline-wait")
-        XCTAssertTrue(app.webViews.staticTexts["Payment successful"].firstMatch.waitForExistence(timeout: 32))
-        XCTAssertGreaterThanOrEqual(ProcessInfo.processInfo.systemUptime - started, 4)
+        XCTAssertTrue(app.staticTexts["Payment successful"].firstMatch.waitForExistence(timeout: 32))
+        // Four pending responses then one verified paid response. The old
+        // backoff would take 35 seconds even for fully local documents.
+        let duration = ProcessInfo.processInfo.systemUptime - started
+        XCTAssertGreaterThanOrEqual(duration, 3.9)
+        XCTAssertLessThan(duration, 20)
         XCTAssertFalse(wait.exists)
         XCTAssertFalse(close.exists)
         XCTAssertFalse(prompts.firstMatch.exists)
+        XCTAssertTrue(app.buttons["result.tickets"].firstMatch.exists)
+        XCTAssertFalse(app.webViews.firstMatch.exists)
         capture("21-Offline-paid")
+        let tickets = app.buttons["result.tickets"].firstMatch
+        tickets.tap()
+        XCTAssertTrue(app.webViews.staticTexts["Test ticket available"].firstMatch.waitForExistence(timeout: 28))
+        XCTAssertFalse(prompts.firstMatch.exists)
+        capture("36-Paid-tickets")
         XCTAssertEqual(app.buttons["customer.cart"].firstMatch.value as? String, "0")
     }
 }

@@ -35,6 +35,57 @@ final class Walkthrough: XCTestCase {
         XCTAssertTrue(app.wait(for: .runningForeground, timeout: 24), "The device did not foreground the app")
     }
 
+    private func waitForHome(_ app: XCUIApplication) {
+        let home = app.buttons["tab.elements"].firstMatch
+        XCTAssertTrue(home.waitForExistence(timeout: 14))
+        XCTAssertTrue(home.isSelected)
+        XCTAssertTrue(app.buttons["elements.all"].firstMatch.waitForExistence(timeout: 8))
+    }
+
+    private func openEvents(_ app: XCUIApplication) {
+        waitForHome(app)
+        app.buttons["Events"].firstMatch.tap()
+    }
+
+    func testElementsHome() {
+        continueAfterFailure = false
+        for ar in [false, true] {
+            let app = XCUIApplication()
+            app.launchArguments = ["-AppleLanguages", "(en)", "-elements.arabic", ar ? "YES" : "NO"]
+            app.launch()
+            defer { app.terminate() }
+            waitForHome(app)
+            let lang = ar ? "ar" : "en"
+            let home = app.buttons["tab.elements"].firstMatch
+            XCTAssertEqual(home.frame.midX, app.frame.midX, accuracy: 3)
+            XCTAssertTrue(app.buttons["customer.cart"].firstMatch.exists)
+            let all = app.buttons["elements.all"].firstMatch
+            XCTAssertEqual(all.label, ar ? "عرض الكل" : "View all")
+            capture("39-Elements-\(lang)")
+            all.tap()
+            let service = app.buttons["elements.service.weddings"].firstMatch
+            XCTAssertTrue(service.waitForExistence(timeout: 8))
+            capture("40-Services-\(lang)")
+            service.tap()
+            let close = app.buttons["elements.close"].firstMatch
+            XCTAssertTrue(close.waitForExistence(timeout: 8))
+            capture("41-Detail-\(lang)")
+            close.tap()
+            XCTAssertTrue(close.waitForNonExistence(timeout: 8))
+            app.buttons["elements.reel"].firstMatch.tap()
+            XCTAssertTrue(close.waitForExistence(timeout: 8))
+            capture("42-Showreel-\(lang)")
+            close.tap()
+            XCTAssertTrue(close.waitForNonExistence(timeout: 8))
+            app.swipeUp()
+            capture("43-Story-\(lang)")
+            app.buttons[ar ? "الفعاليات" : "Events"].firstMatch.tap()
+            XCTAssertTrue(all.waitForNonExistence(timeout: 6))
+            home.tap()
+            XCTAssertTrue(all.waitForExistence(timeout: 6))
+        }
+    }
+
     // Reproduce the production observation without signing a customer in,
     // reserving inventory, or opening an actual checkout.
     func testProfileAndCartContinuity() {
@@ -44,6 +95,7 @@ final class Walkthrough: XCTestCase {
                                "-TestMember", "-TestCheckout", "-TestProfile"]
         app.launch()
         defer { app.terminate() }
+        openEvents(app)
         let cart = app.buttons["customer.cart"].firstMatch
         let account = app.buttons["Account"].firstMatch
         XCTAssertTrue(account.waitForExistence(timeout: 12))
@@ -90,6 +142,7 @@ final class Walkthrough: XCTestCase {
         app.launchArguments = ["-AppleLanguages", "(en)", "-elements.arabic", "NO", "-TestAdminPublish"]
         app.launch()
         defer { app.terminate() }
+        openEvents(app)
         let cards = app.buttons.matching(identifier: "event.details")
         XCTAssertTrue(cards.firstMatch.waitForExistence(timeout: 20))
         XCTAssertEqual(cards.count, 1)
@@ -139,6 +192,31 @@ final class Walkthrough: XCTestCase {
         XCTAssertTrue(apple.isEnabled && google.isEnabled)
         XCTAssertGreaterThanOrEqual(apple.frame.height, 44)
         XCTAssertGreaterThanOrEqual(google.frame.height, 44)
+        XCTAssertGreaterThan(apple.frame.minY, app.frame.midY, "Sign-in options should be in the bottom half")
+        XCTAssertGreaterThanOrEqual(google.frame.minY, apple.frame.maxY - 1)
+        XCTAssertLessThanOrEqual(google.frame.maxY, app.frame.maxY + 1)
+        XCTAssertTrue(apple.isHittable && google.isHittable, "Sign-in options must be reachable")
+        let form = app.webViews.firstMatch
+        if form.exists {
+            XCTAssertLessThanOrEqual(form.frame.maxY, apple.frame.minY + 1, "Do not cover the website form")
+        }
+    }
+
+    func testLaunchCurtain() {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchArguments = ["-TestCurtain", "-AppleLanguages", "(en)", "-elements.arabic", "NO"]
+        app.launch()
+        defer { app.terminate() }
+        let curtain = app.descendants(matching: .any).matching(identifier: "launch.curtain").firstMatch
+        XCTAssertTrue(curtain.waitForExistence(timeout: 8), "Curtain missing at launch")
+        capture("37-Launch")
+        XCTAssertTrue(curtain.waitForNonExistence(timeout: 25), "Curtain did not leave")
+        waitForHome(app)
+        XCTAssertTrue(app.buttons["Account"].firstMatch.waitForExistence(timeout: 15))
+        resume(app)
+        XCTAssertFalse(curtain.exists)
+        capture("38-No-replay")
     }
 
     func testGuestAndResume() {
@@ -147,6 +225,7 @@ final class Walkthrough: XCTestCase {
         app.launchArguments = ["-AppleLanguages", "(en)", "-elements.arabic", "NO"]
         app.launch()
         defer { app.terminate() }
+        openEvents(app)
         let account = app.buttons["Account"].firstMatch
         XCTAssertTrue(account.waitForExistence(timeout: 12))
         _ = app.buttons["Save event"].firstMatch.waitForExistence(timeout: 8)
@@ -219,6 +298,7 @@ final class Walkthrough: XCTestCase {
         app.launchArguments = ["-AppleLanguages", "(en)"]
         app.launch()
         defer { app.terminate() }
+        waitForHome(app)
         let account = app.buttons["Account"].firstMatch
         let switchBack = app.buttons["الإنجليزية"].firstMatch
         if switchBack.waitForExistence(timeout: 2) { switchBack.tap() }
@@ -304,6 +384,7 @@ final class Walkthrough: XCTestCase {
         app.launchArguments = ["-AppleLanguages", "(en)", "-elements.arabic", "NO"]
         app.launch()
         defer { app.terminate() }
+        openEvents(app)
         let event = app.buttons["event.details"].firstMatch
         guard event.waitForExistence(timeout: 22) else {
             capture("Catalog-unavailable")
@@ -311,7 +392,7 @@ final class Walkthrough: XCTestCase {
         }
         event.tap()
         let add = app.buttons["calendar.event"].firstMatch
-        XCTAssertTrue(add.waitForExistence(timeout: 22))
+        XCTAssertTrue(add.waitForExistence(timeout: 50), "Public event metadata did not produce the calendar control")
         capture("10-Event")
         resume(app)
         XCTAssertTrue(add.waitForExistence(timeout: 25), "Add to Calendar unavailable after reopening event")

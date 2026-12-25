@@ -108,6 +108,39 @@ async function initialCheckout(browser, lang, bridge) {
 (async () => {
   const browser = await webkit.launch();
   try {
+    // A slow asset must not delay the native event control or a verified
+    // final result. Never pass document data to native in the ready notice.
+    const slow = await browser.newPage();
+    const script = fs.readFileSync(path.resolve(__dirname,'../ElementsCustomer/CustomerBridge.js'),'utf8');
+    await slow.addInitScript(bridge => {
+      window.signals=[];
+      window.webkit={messageHandlers:{elementsReady:{postMessage: value=>window.signals.push(value)}}};
+      document.addEventListener('DOMContentLoaded', () => (0,eval)(bridge), {once:true});
+    }, script);
+    for (const [url,body,signals] of [
+      ['https://elements.com.qa/events/concert/', '<article class="ee-event-detail"><dl class="ee-event-detail__meta"><time datetime="2026-12-26"></time></dl></article>', ['event']],
+      ['https://elements.com.qa/events/payment-return/?id=example', '<section data-payment-result="paid"></section>', ['result']],
+      ['https://elements.com.qa/events/sign-in/', '<section data-payment-result="paid"></section>', []],
+      ['https://elsewhere.invalid/events/payment-return/', '<section data-payment-result="paid"></section>', []]
+    ]) {
+      let release;
+      const gate = new Promise(resolve=>{release=resolve});
+      await slow.route('**/*', async route=>{
+        if (route.request().resourceType()==='image') {
+          await gate;
+          return route.abort();
+        }
+        return route.fulfill({body:'<main class="ee-main">'+body+'<img src="/slow.png"></main>',contentType:'text/html'});
+      });
+      try {
+        await slow.goto(url,{waitUntil:'domcontentloaded'});
+        assert.deepEqual(await slow.evaluate(()=>[document.readyState,window.signals]), ['interactive',signals]);
+      } finally { release(); }
+      await slow.waitForLoadState('load');
+      await slow.unroute('**/*');
+    }
+    await slow.close();
+    console.log('PASS readiness before slow media, no payment data and no signal from other origins');
     const account = await browser.newPage();
     await account.route('**/*', route => route.fulfill({ body: '<html lang="ar" dir="rtl"><main class="ee-main"><input value="draft"></main></html>', contentType: 'text/html' }));
     await account.goto('https://elements.com.qa/events/sign-in/');

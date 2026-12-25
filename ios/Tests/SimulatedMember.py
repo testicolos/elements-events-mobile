@@ -89,14 +89,16 @@ replace('    private func start() {', r'''    let fixture = ProcessInfo.processI
             default:
                 body = "<h1>Unexpected route</h1>"
             }
+        } else if url.path.contains("my-tickets"), handoffs == 3, UserDefaults.standard.bool(forKey: "fixture.paymentConfirmed") {
+            body = "<h1>My tickets</h1><p>Test ticket available</p>"
         } else if url.path.contains("payment-return") {
             reads += 1
             if LiveLinks.returnID(url) != UUID(uuidString: fixturePaymentURL.lastPathComponent) {
                 body = "<h1>Unexpected payment identity</h1>"
             } else if handoffs == 2 {
                 Self.fixtureDeclined = true
-                body = #"<section data-payment-result="failed"><h1>Payment failed</h1></section>"#
-            } else if handoffs == 3 && reads > 1 {
+                body = #"<section data-payment-result="failed"><h1>Payment failed</h1><a data-payment-retry href="checkout-fixture://open">Retry payment</a><form data-ee-checkout-cancel><button>Cancel unpaid checkout</button></form></section>"#
+            } else if handoffs == 3 && reads > 4 {
                 UserDefaults.standard.set(true, forKey: "fixture.paymentConfirmed")
                 body = #"<section data-payment-result="paid"><h1>Payment successful</h1><p>One test ticket issued.</p></section>"#
             } else {
@@ -210,4 +212,13 @@ replace(marker, '''    @State private var sampleReads = 0
 ''' + marker)
 replace('            let fresh = try await CatalogPage.load(arabic: arabic)',
         '            let fresh = try await readCatalog()')
+source.write_text(text)
+
+
+# Hold the initial artwork in the disposable simulator copy for a capture.
+# The release build uses the normal 650ms hold and contains no argument.
+source = root / 'ElementsCustomer/LaunchCurtain.swift'
+text = source.read_text()
+replace('try await Task.sleep(for: .milliseconds(650))',
+        'try await Task.sleep(for: .milliseconds(ProcessInfo.processInfo.arguments.contains("-TestCurtain") ? 12500 : 650))')
 source.write_text(text)
